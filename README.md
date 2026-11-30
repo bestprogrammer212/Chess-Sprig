@@ -109,6 +109,10 @@ castling, en passant, promotion), UCI and SAN. Verified against standard perft s
 
 ## Troubleshooting
 
+- **`MemoryError` right after `%Run -c $EDITOR_CONTENT`** → the RP2040 has only 264 KB RAM and the web
+  editor's paste buffer plus the compiled bytecode don't fit. Fix: copy `main.py` onto the `CIRCUITPY`
+  drive over USB and reset the board (then the source is read from flash, not duplicated in RAM).
+  The shipped `main.py` is minified (~53 KB) to keep the compile peak small.
 - **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
 - **WiFi fails** → press **K** on the failure screen to re-enter credentials.
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program

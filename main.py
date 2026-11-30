@@ -1,2913 +1,1393 @@
-# ============================================================================
-#  main.py  --  Lichess client for the Hack Club Sprig handheld (RP2040 + CYW43439)
-#  Single-file standalone CircuitPython program. Copy to CIRCUITPY as main.py
-#  together with the libs: adafruit_st7735r, adafruit_display_text
-#  (terminalio, displayio, busio, digitalio, wifi, socketpool, ssl are core).
-#
-#  1) Put your Lichess Personal Access Token in TOKEN below.
-#     Create one at https://lichess.org/account/oauth/token
-#     Scope "board:play" is needed to play games; read-only features work
-#     with any token. The token is never printed or logged.
-#  2) WiFi is NOT hardcoded: on first boot (or via "WiFi setup" in the menu)
-#     a config screen asks for SSID + password and stores them in /wifi.json.
-#
-#  Controls: W/A/S/D = move cursor, I = select/confirm, J = back/cancel,
-#            K = action menu, hold L for 1s = back / quit.
-# ============================================================================
-
-TOKEN = "lip_YOUR_TOKEN_HERE"   # <-- paste your token here (scope board:play)
-
-HOST = "lichess.org"
-STARTPOS = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-
-import time
-import json
-import gc
-
-try:
-    import board
-    import busio
-    import displayio
-    import digitalio
-    import terminalio
-    import wifi
-    import socketpool
-    import ssl
-    from adafruit_st7735r import ST7735R
-    from adafruit_display_text import label
-    CIRCUITPY = True
-except ImportError:
-    CIRCUITPY = False  # allows importing the chess logic on CPython for tests
-
-# ---------------------------------------------------------------- palette --
-# 8bpp bitmap, palette indices used everywhere below
-C_OUTLINE = 0    # #000000
-C_WFILL   = 1    # #F8F8F8  white piece fill
-C_WSHADE  = 2    # #B0B0B0  white piece shade
-C_BFILL   = 3    # #23232A  black piece fill
-C_BSHADE  = 4    # #5A5A66  black piece shade
-C_LIGHT   = 6    # #EEEED2  light square (chess.com)
-C_DARK    = 7    # #769656  dark square  (chess.com)
-C_LIGHT_HL= 8    # #F6F669  last-move highlight on light
-C_DARK_HL = 9    # #BACA44  last-move highlight on dark
-C_LIGHT_CHK=10   # #E86A6A  check on light
-C_DARK_CHK =11   # #C04848  check on dark
-C_DOT_L   = 12   # dot color on light squares
-C_DOT_D   = 13   # dot color on dark squares
-C_CURSOR  = 14   # #FFFFFF
-C_PANEL   = 15   # #262421  panel bg
-C_TEXT    = 16   # #FFFFFF
-C_DIM     = 17   # #9A9A9A
-C_ACCENT  = 18   # #81B64C
-C_RED     = 19   # #E05252
-C_YELLOW  = 20   # #F6F669
-C_BLUE    = 21   # #5C9DED
-C_BOX     = 22   # #3C3A36  dialog box bg
-
-PALETTE_HEX = {
-    0: 0x000000, 1: 0xF8F8F8, 2: 0xB0B0B0, 3: 0x23232A, 4: 0x5A5A66,
-    6: 0xEEEED2, 7: 0x769656, 8: 0xF6F669, 9: 0xBACA44,
-    10: 0xE86A6A, 11: 0xC04848, 12: 0x769656, 13: 0xEEEED2,
-    14: 0xFFFFFF, 15: 0x262421, 16: 0xFFFFFF, 17: 0x9A9A9A,
-    18: 0x81B64C, 19: 0xE05252, 20: 0xF6F669, 21: 0x5C9DED, 22: 0x3C3A36,
-}
-SPRITE_PAL = {"0": C_OUTLINE, "1": C_WFILL, "2": C_WSHADE, "3": C_BFILL, "4": C_BSHADE}
-
-# ------------------------------------------------------------ 16x16 sprites --
-# chars: '.'=transparent '0'=outline '1'=white fill '2'=white shade
-#        black pieces are derived by mapping 1->3, 2->4
-_WHITE_SPRITES = {
-"P": [
-"................",
-"......00........",
-".....0110.......",
-"....011110......",
-"....012210......",
-"....011110......",
-".....0110.......",
-"....011110......",
-"...0111110......",
-"...0122210......",
-"...0111110......",
-"..01111110......",
-"..01222210......",
-"..01111110......",
-".0111111110.....",
-".0000000000.....",
-],
-"N": [
-"................",
-"..00............",
-".0110...........",
-".0110...........",
-"011110..........",
-"012210.....00...",
-"011110....0110..",
-".0110....011110.",
-".00.....012210..",
-"........011110..",
-".......0111110..",
-"....001111110...",
-"..0011111110....",
-".001222222210...",
-".011111111110...",
-".0000000000000..",
-],
-"B": [
-"................",
-".......0........",
-"......0110......",
-".....011110.....",
-".....012210.....",
-".....011110.....",
-"......0110......",
-"....0111110.....",
-"...011111110....",
-"...012222210....",
-"...011111110....",
-"..0111111110....",
-"..0122222210....",
-"..0111111110....",
-".011111111110...",
-".0000000000000..",
-],
-"R": [
-"................",
-".00..00..00..00.",
-".0111111111110..",
-"..01111111110...",
-"..01111111110...",
-"..01222221110...",
-"..01111111110...",
-"..01111111110...",
-".011111111110...",
-".012222222210...",
-".011111111110...",
-".011111111110...",
-"..01111111110...",
-"..01111111110...",
-".011111111110...",
-".0000000000000..",
-],
-"Q": [
-"................",
-"..0...0...0.....",
-".0110110110110..",
-".0111111111110..",
-"..0111111110....",
-"...012222210....",
-"...0111110......",
-"..0111111110....",
-"..0122222210....",
-".01111111110....",
-".01222222210....",
-".0111111111110..",
-".0122222222210..",
-".0111111111110..",
-".0111111111110..",
-".0000000000000..",
-],
-"K": [
-"................",
-".......0........",
-"......010.......",
-".......0........",
-"....0001000.....",
-".....011110.....",
-".....011110.....",
-"....0111110.....",
-"...011111110....",
-"...012222210....",
-"...011111110....",
-"..0111111110....",
-"..0122222210....",
-"..0111111110....",
-".011111111110...",
-".0000000000000..",
-],
-}
-
+# main.py - standalone Lichess client for Hack Club Sprig (RP2040 Pico W).
+# TOKEN below = Lichess PAT (https://lichess.org/account/oauth/token, scope board:play).
+# WiFi is set up on-device on first boot -> /wifi.json. Libs: adafruit_st7735r, adafruit_display_text.
+_Ab='/api/account/me'
+_Aa='classical'
+_AZ='Next puzzle'
+_AY='initialFen'
+_AX='Ongoing games'
+_AW='stalemate'
+_AV='application/x-www-form-urlencoded'
+_AU='transfer-encoding'
+_AT='puzzle_bad'
+_AS='puzzle_ok'
+_AR='....0111110.....'
+_AQ='......0110......'
+_AP='.0110...........'
+_AO='..01111110......'
+_AN='.....0110.......'
+_AM='opening'
+_AL='My games'
+_AK='/api/tv/channels'
+_AJ='puzzle'
+_AI='Close'
+_AH='Opening'
+_AG='Flip board'
+_AF='winner'
+_AE='status'
+_AD='rating'
+_AC='%s %s'
+_AB='challenge'
+_AA='/api/stream/event'
+_A9='API %s'
+_A8='application/x-ndjson'
+_A7='application/json'
+_A6='check'
+_A5='..0122222210....'
+_A4='...012222210....'
+_A3='.......0........'
+_A2='...0111110......'
+_A1='....011110......'
+_A0='user'
+_z='players'
+_y='daily'
+_x='gameId'
+_w='gameStart'
+_v='to'
+_u='frm'
+_t='mate'
+_s='draw'
+_r='lose'
+_q='win'
+_p='...011111110....'
+_o='.....011110.....'
+_n='gameFull'
+_m='username'
+_l='game'
+_k='.0111111111110..'
+_j='.0000000000000..'
+_i='ignore'
+_h='..01111111110...'
+_g='..0111111110....'
+_f='................'
+_e='moves'
+_d='q'
+_c='k'
+_b='utf-8'
+_a=' '
+_Z='S'
+_Y='W'
+_X='.011111111110...'
+_W='Q'
+_V='black'
+_U=b'\n'
+_T='P'
+_S='name'
+_R='type'
+_Q='white'
+_P='I'
+_O='error'
+_N='back'
+_M='select'
+_L=b''
+_K='started'
+_J='id'
+_I='J'
+_H='?'
+_G='move'
+_F='K'
+_E='b'
+_D=False
+_C='w'
+_B=True
+_A=None
+TOKEN='lip_YOUR_TOKEN_HERE'
+HOST='lichess.org'
+STARTPOS='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+import time,json,gc
+try:import board,busio,displayio,digitalio,terminalio,wifi,socketpool,ssl;from adafruit_st7735r import ST7735R;from adafruit_display_text import label;CIRCUITPY=_B
+except ImportError:CIRCUITPY=_D
+C_OUTLINE=5
+C_WFILL=1
+C_WSHADE=2
+C_BFILL=3
+C_BSHADE=4
+C_LIGHT=6
+C_DARK=7
+C_LIGHT_HL=8
+C_DARK_HL=9
+C_LIGHT_CHK=10
+C_DARK_CHK=11
+C_DOT_L=12
+C_DOT_D=13
+C_CURSOR=14
+C_PANEL=15
+C_TEXT=16
+C_DIM=17
+C_ACCENT=18
+C_RED=19
+C_YELLOW=20
+C_BLUE=21
+C_BOX=22
+PALETTE_HEX={5:0,1:16316664,2:11579568,3:2302762,4:5921382,6:15658706,7:7771734,8:16184937,9:12241476,10:15231594,11:12601416,12:7771734,13:15658706,14:16777215,15:2499617,16:16777215,17:10132122,18:8500812,19:14701138,20:16184937,21:6069741,22:3947062}
+_ENC={'.':0,'0':C_OUTLINE,'1':C_WFILL,'2':C_WSHADE}
+_WHITE_SPRITES={_T:[_f,'......00........',_AN,_A1,'....012210......',_A1,_AN,_A1,_A2,'...0122210......',_A2,_AO,'..01222210......',_AO,'.0111111110.....','.0000000000.....'],'N':[_f,'..00............',_AP,_AP,'011110..........','012210.....00...','011110....0110..','.0110....011110.','.00.....012210..','........011110..','.......0111110..','....001111110...','..0011111110....','.001222222210...',_X,_j],'B':[_f,_A3,_AQ,_o,'.....012210.....',_o,_AQ,_AR,_p,_A4,_p,_g,_A5,_g,_X,_j],'R':[_f,'.00..00..00..00.',_k,_h,_h,'..01222221110...',_h,_h,_X,'.012222222210...',_X,_X,_h,_h,_X,_j],_W:[_f,'..0...0...0.....','.0110110110110..',_k,_g,_A4,_A2,_g,_A5,'.01111111110....','.01222222210....',_k,'.0122222222210..',_k,_k,_j],_F:[_f,_A3,'......010.......',_A3,'....0001000.....',_o,_o,_AR,_p,_A4,_p,_g,_A5,_g,_X,_j]}
 def _build_sprites():
-    spr = {}
-    for pc, rows in _WHITE_SPRITES.items():
-        norm = [(r + "." * 16)[:16] for r in rows]
-        spr[pc] = norm
-        spr[pc.lower()] = [r.replace("1", "3").replace("2", "4") for r in norm]
-    return spr
-
-SPRITES = _build_sprites()
-
-# ============================================================================
-#  AUDIO (optional, MAX98357A I2S on GP9 data / GP10 bclk / GP11 lrclk)
-# ============================================================================
+	A={}
+	for(B,D)in _WHITE_SPRITES.items():E=''.join((A+'.'*16)[:16]for A in D);C=bytes([_ENC[A]for A in E]);A[B]=C;A[B.lower()]=bytes([A+2 if A in(1,2)else A for A in C])
+	return A
+SPRITES=_build_sprites()
 class Sound:
-    def __init__(self):
-        self.ok = False
-        self.synth = None
-        if not CIRCUITPY:
-            return
-        try:
-            import audiobusio
-            import audiomixer
-            import synthio
-            self._synthio = synthio
-            self.i2s = audiobusio.I2SOut(board.GP10, board.GP11, board.GP9)
-            self.mixer = audiomixer.Mixer(voice_count=1, sample_rate=22050,
-                                          channel_count=1, bits_per_sample=8,
-                                          samples_signed=True)
-            self.synth = synthio.Synthesizer(sample_rate=22050, channel_count=1,
-                                             bits_per_sample=8, samples_signed=True)
-            self.mixer.voice[0].play(self.synth)
-            self.i2s.play(self.mixer)
-            self.ok = True
-        except Exception as e:
-            print("audio init failed:", e)
-            self.ok = False
-
-    def tone(self, freq, dur=0.07, vol=0.30, wave=None, gap=0.0):
-        if not self.ok:
-            return
-        try:
-            synthio = self._synthio
-            if wave is None:
-                wave = synthio.WAVE_SQUARE
-            env = synthio.Envelope(attack_time=0.004, attack_level=vol,
-                                   decay_time=max(0.01, dur * 0.4),
-                                   sustain_level=vol * 0.5, release_time=0.03)
-            self.synth.note_on(synthio.Note(freq, envelope=env, waveform=wave))
-            time.sleep(dur)
-            self.synth.note_off()
-            if gap:
-                time.sleep(gap)
-        except Exception:
-            pass
-
-    def play(self, name):
-        """small 8-bit jingles for every action"""
-        if not self.ok:
-            return
-        sq = self._synthio.WAVE_SQUARE
-        tri = self._synthio.WAVE_TRIANGLE
-        saw = self._synthio.WAVE_SAWTOOTH
-        if name == "move":
-            self.tone(520, 0.05, 0.25, sq)
-        elif name == "capture":
-            self.tone(300, 0.05, 0.3, saw)
-            self.tone(170, 0.09, 0.3, sq)
-        elif name == "select":
-            self.tone(880, 0.045, 0.22, sq)
-        elif name == "back":
-            self.tone(440, 0.05, 0.22, sq)
-        elif name == "error":
-            self.tone(140, 0.20, 0.35, saw)
-        elif name == "check":
-            self.tone(1046, 0.07, 0.3, sq)
-            self.tone(1318, 0.10, 0.3, sq)
-        elif name == "boot":
-            for f in (523, 659, 784, 1046):
-                self.tone(f, 0.08, 0.28, tri, 0.02)
-        elif name == "found":
-            for f in (784, 988, 1175):
-                self.tone(f, 0.09, 0.28, sq, 0.03)
-        elif name == "win":
-            for f in (523, 659, 784, 1046, 1318):
-                self.tone(f, 0.09, 0.3, tri, 0.02)
-        elif name == "lose":
-            for f in (659, 523, 392, 262):
-                self.tone(f, 0.11, 0.3, saw, 0.02)
-        elif name == "draw":
-            self.tone(660, 0.09, 0.25, sq)
-            self.tone(660, 0.12, 0.25, sq)
-        elif name == "puzzle_ok":
-            for f in (659, 784, 988, 1319):
-                self.tone(f, 0.08, 0.3, tri, 0.02)
-        elif name == "puzzle_bad":
-            self.tone(220, 0.12, 0.3, saw)
-            self.tone(185, 0.16, 0.3, saw)
-        elif name == "offer":
-            self.tone(660, 0.07, 0.25, sq)
-            self.tone(880, 0.07, 0.25, sq)
-        elif name == "tick":
-            self.tone(1568, 0.03, 0.18, sq)
-        elif name == "promo":
-            self.tone(988, 0.05, 0.25, sq)
-            self.tone(1175, 0.07, 0.25, sq)
-
-SND = None  # global, created in main()
-
-# ============================================================================
-#  INPUT (active-low buttons on the Sprig)
-# ============================================================================
-BUTTON_PINS = (("W", 5), ("A", 6), ("S", 7), ("D", 8),
-               ("I", 12), ("J", 13), ("K", 14), ("L", 15))
-
+	def __init__(A):
+		A.ok=_D;A.synth=_A
+		if not CIRCUITPY:return
+		try:import audiobusio as C,audiomixer as D,synthio as B;A._synthio=B;A.i2s=C.I2SOut(board.GP10,board.GP11,board.GP9);A.mixer=D.Mixer(voice_count=1,sample_rate=22050,channel_count=1,bits_per_sample=8,samples_signed=_B);A.synth=B.Synthesizer(sample_rate=22050,channel_count=1,bits_per_sample=8,samples_signed=_B);A.mixer.voice[0].play(A.synth);A.i2s.play(A.mixer);A.ok=_B
+		except Exception as E:print('audio init failed:',E);A.ok=_D
+	def tone(A,freq,dur=.07,vol=.3,wave=_A,gap=.0):
+		B=wave
+		if not A.ok:return
+		try:
+			C=A._synthio
+			if B is _A:B=C.WAVE_SQUARE
+			D=C.Envelope(attack_time=.004,attack_level=vol,decay_time=max(.01,dur*.4),sustain_level=vol*.5,release_time=.03);A.synth.note_on(C.Note(freq,envelope=D,waveform=B));time.sleep(dur);A.synth.note_off()
+			if gap:time.sleep(gap)
+		except Exception:0
+	def play(A,name):
+		B=name
+		if not A.ok:return
+		C=A._synthio.WAVE_SQUARE;F=A._synthio.WAVE_TRIANGLE;E=A._synthio.WAVE_SAWTOOTH
+		if B==_G:A.tone(520,.05,.25,C)
+		elif B=='capture':A.tone(300,.05,.3,E);A.tone(170,.09,.3,C)
+		elif B==_M:A.tone(880,.045,.22,C)
+		elif B==_N:A.tone(440,.05,.22,C)
+		elif B==_O:A.tone(140,.2,.35,E)
+		elif B==_A6:A.tone(1046,.07,.3,C);A.tone(1318,.1,.3,C)
+		elif B=='boot':
+			for D in(523,659,784,1046):A.tone(D,.08,.28,F,.02)
+		elif B=='found':
+			for D in(784,988,1175):A.tone(D,.09,.28,C,.03)
+		elif B==_q:
+			for D in(523,659,784,1046,1318):A.tone(D,.09,.3,F,.02)
+		elif B==_r:
+			for D in(659,523,392,262):A.tone(D,.11,.3,E,.02)
+		elif B==_s:A.tone(660,.09,.25,C);A.tone(660,.12,.25,C)
+		elif B==_AS:
+			for D in(659,784,988,1319):A.tone(D,.08,.3,F,.02)
+		elif B==_AT:A.tone(220,.12,.3,E);A.tone(185,.16,.3,E)
+		elif B=='offer':A.tone(660,.07,.25,C);A.tone(880,.07,.25,C)
+		elif B=='tick':A.tone(1568,.03,.18,C)
+		elif B=='promo':A.tone(988,.05,.25,C);A.tone(1175,.07,.25,C)
+SND=_A
+BUTTON_PINS=(_Y,5),('A',6),(_Z,7),('D',8),(_P,12),(_I,13),(_F,14),('L',15)
 class Input:
-    def __init__(self):
-        self.pins = {}
-        self.prev = {}
-        self.edge = {}
-        self.t0 = {}
-        self.last_rep = {}
-        if not CIRCUITPY:
-            return
-        for name, gp in BUTTON_PINS:
-            d = digitalio.DigitalInOut(getattr(board, "GP%d" % gp))
-            d.direction = digitalio.Direction.INPUT
-            d.pull = digitalio.Pull.UP
-            self.pins[name] = d
-            self.prev[name] = False
-
-    def update(self):
-        now = time.monotonic()
-        for n, d in self.pins.items():
-            raw = (d.value == False)
-            p = self.prev.get(n, False)
-            if raw and not p:
-                self.edge[n] = True
-                self.t0[n] = now
-                self.last_rep[n] = now
-            elif not raw and p:
-                self.t0.pop(n, None)
-            self.prev[n] = raw
-
-    def down(self, n):
-        return self.edge.get(n, False)
-
-    def held(self, n):
-        return self.prev.get(n, False)
-
-    def hold_time(self, n):
-        t = self.t0.get(n)
-        return (time.monotonic() - t) if t is not None else 0.0
-
-    def rep(self, n, delay=0.40, rate=0.09):
-        """edge event or auto-repeat while held"""
-        if self.edge.get(n):
-            return True
-        if n in self.t0:
-            now = time.monotonic()
-            if now - self.t0[n] >= delay and now - self.last_rep[n] >= rate:
-                self.last_rep[n] = now
-                return True
-        return False
-
-    def clear_edges(self):
-        self.edge = {}
-
-INP = None  # global
-
-class Back(Exception):
-    """raised on hold-L to leave the current screen"""
-    pass
-
+	def __init__(A):
+		A.pins={};A.prev={};A.edge={};A.t0={};A.last_rep={}
+		if not CIRCUITPY:return
+		for(C,D)in BUTTON_PINS:B=digitalio.DigitalInOut(getattr(board,'GP%d'%D));B.direction=digitalio.Direction.INPUT;B.pull=digitalio.Pull.UP;A.pins[C]=B;A.prev[C]=_D
+	def update(A):
+		D=time.monotonic()
+		for(B,F)in A.pins.items():
+			C=F.value==_D;E=A.prev.get(B,_D)
+			if C and not E:A.edge[B]=_B;A.t0[B]=D;A.last_rep[B]=D
+			elif not C and E:A.t0.pop(B,_A)
+			A.prev[B]=C
+	def down(A,n):return A.edge.get(n,_D)
+	def held(A,n):return A.prev.get(n,_D)
+	def hold_time(B,n):A=B.t0.get(n);return time.monotonic()-A if A is not _A else .0
+	def rep(A,n,delay=.4,rate=.09):
+		if A.edge.get(n):return _B
+		if n in A.t0:
+			B=time.monotonic()
+			if B-A.t0[n]>=delay and B-A.last_rep[n]>=rate:A.last_rep[n]=B;return _B
+		return _D
+	def clear_edges(A):A.edge={}
+INP=_A
+class Back(Exception):0
 def check_back():
-    if INP.hold_time("L") >= 1.0:
-        raise Back()
-
-# ============================================================================
-#  DISPLAY  (160x128 ST7735R)
-# ============================================================================
-DISP = None
-BMP = None
-GRP = None
-
+	if INP.hold_time('L')>=1.:raise Back()
+DISP=_A
+BMP=_A
+GRP=_A
 def init_display():
-    global DISP, BMP, GRP
-    if hasattr(board, "DISPLAY"):
-        DISP = board.DISPLAY
-    else:
-        spi = busio.SPI(board.GP18, board.GP19, board.GP16)
-        try:
-            bl = digitalio.DigitalInOut(board.GP17)
-            bl.direction = digitalio.Direction.OUTPUT
-            bl.value = True  # backlight active-high
-        except Exception as e:
-            print("backlight:", e)
-        ctrl = displayio.FourWire(spi, command=board.GP22, chip_select=board.GP20,
-                                   reset=board.GP26)
-        DISP = ST7735R(ctrl, width=160, height=128, rotation=270, bgr=True)
-    try:
-        DISP.auto_refresh = False
-    except Exception:
-        pass
-    try:
-        DISP.brightness = 1.0
-    except Exception:
-        pass
-    BMP = displayio.Bitmap(160, 128, 256)
-    pal = displayio.Palette(256)
-    for idx, hexv in PALETTE_HEX.items():
-        pal[idx] = hexv
-    pal[5] = 0x000000
-    GRP = displayio.Group()
-    GRP.append(BMP)
-    DISP.show(GRP)
-    return DISP
-
+	global DISP,BMP,GRP
+	if hasattr(board,'DISPLAY'):DISP=board.DISPLAY
+	else:
+		B=busio.SPI(board.GP18,board.GP19,board.GP16)
+		try:A=digitalio.DigitalInOut(board.GP17);A.direction=digitalio.Direction.OUTPUT;A.value=_B
+		except Exception as C:print('backlight:',C)
+		D=displayio.FourWire(B,command=board.GP22,chip_select=board.GP20,reset=board.GP26);DISP=ST7735R(D,width=160,height=128,rotation=270,bgr=_B)
+	try:DISP.auto_refresh=_D
+	except Exception:0
+	try:DISP.brightness=1.
+	except Exception:0
+	BMP=displayio.Bitmap(160,128,256);E=displayio.Palette(256)
+	for(F,G)in PALETTE_HEX.items():E[F]=G
+	GRP=displayio.Group();GRP.append(BMP);DISP.show(GRP);return DISP
 def refresh():
-    try:
-        DISP.refresh()
-    except Exception:
-        pass
-
-def fill_screen(c):
-    BMP.fill(c)
-
-# ------------------------------------------------------------- text labels --
+	try:DISP.refresh()
+	except Exception:0
+def fill_screen(c):BMP.fill(c)
 class Txt:
-    """a reusable display text label"""
-    def __init__(self, x, y, color=C_TEXT, text=""):
-        self.l = label.Label(terminalio.FONT, text=text, color=color, x=x, y=y)
-        GRP.append(self.l)
-        self.dirty = True
-    def set(self, s):
-        if self.l.text != s:
-            self.l.text = s
-            self.dirty = True
-    def kill(self):
-        try:
-            GRP.remove(self.l)
-        except Exception:
-            pass
-
+	def __init__(A,x,y,color=C_TEXT,text=''):A.l=label.Label(terminalio.FONT,text=text,color=color,x=x,y=y);GRP.append(A.l);A.dirty=_B
+	def set(A,s):
+		if A.l.text!=s:A.l.text=s;A.dirty=_B
+	def kill(A):
+		try:GRP.remove(A.l)
+		except Exception:0
 def kill_all_labels():
-    # remove everything except the bitmap (index 0)
-    while len(GRP) > 1:
-        GRP.remove(GRP[-1])
-
-# ============================================================================
-#  GENERIC UI: menus, message line, text entry
-# ============================================================================
-MSG = {"text": "", "until": 0.0}
-
-def msg(s, secs=3.0):
-    MSG["text"] = s
-    MSG["until"] = time.monotonic() + secs
-
+	while len(GRP)>1:GRP.remove(GRP[-1])
+MSG={'text':'','until':.0}
+def msg(s,secs=3.):MSG['text']=s;MSG['until']=time.monotonic()+secs
 def fmt_clock(ms):
-    if ms < 0:
-        ms = 0
-    s = ms // 1000
-    if s >= 60:
-        return "%d:%02d" % (s // 60, s % 60)
-    if s >= 10:
-        return "%d.%d" % (s, (ms // 100) % 10)
-    return "%.1f" % (ms / 1000.0)
-
-def draw_menu(title, items, sel, footer="", top=0):
-    """full-screen menu; items = list of strings, sel = index (may exceed view)"""
-    fill_screen(C_PANEL)
-    t = Txt(2, 2, C_ACCENT, title)
-    n = len(items)
-    view = 10
-    start = 0
-    if n > view:
-        start = max(0, min(sel - view // 2, n - view))
-    labels = []
-    for i in range(view):
-        idx = start + i
-        if idx >= n:
-            break
-        col = C_YELLOW if idx == sel else C_TEXT
-        pre = ">" if idx == sel else " "
-        labels.append(Txt(4, 16 + i * 10, col, pre + items[idx][:25]))
-    f = Txt(2, 118, C_DIM, footer[:26])
-    refresh()
-    for x in labels + [t, f]:
-        x.kill()
-
-def menu_select(title, items, footer="W/S choose  I ok  J back"):
-    """returns selected index or None (J / hold-L)"""
-    sel = 0
-    while True:
-        draw_menu(title, items, sel, footer)
-        INP.update()
-        check_back()
-        if INP.rep("W"):
-            sel = (sel - 1) % len(items); SND.play("move")
-        elif INP.rep("S"):
-            sel = (sel + 1) % len(items); SND.play("move")
-        elif INP.down("I"):
-            SND.play("select")
-            INP.clear_edges()
-            return sel
-        elif INP.down("J"):
-            SND.play("back")
-            INP.clear_edges()
-            return None
-        INP.clear_edges()
-        time.sleep(0.03)
-
-CHARSET = ("ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-           "abcdefghijklmnopqrstuvwxyz"
-           "0123456789 .,:;_-!@#$%&*()+=/<>?")
-
-def text_entry(title, initial="", charset=CHARSET, maxlen=24):
-    """character editor. A/D +-1 char, W/S +-10, I type char, J delete,
-       K confirm, hold L cancel. Returns string or None."""
-    text = initial
-    ci = 0
-    while True:
-        fill_screen(C_PANEL)
-        t = Txt(2, 2, C_ACCENT, title[:26])
-        v = Txt(2, 22, C_TEXT, text[-26:] + "_")
-        # charset window around cursor
-        start = max(0, min(ci - 12, len(charset) - 26))
-        row = charset[start:start + 26]
-        cs = []
-        for i, ch in enumerate(row):
-            col = C_YELLOW if (start + i) == ci else C_DIM
-            cs.append(Txt(2 + i * 6, 50, col, ch if ch != " " else "_"))
-        hint = Txt(2, 70, C_DIM, "A/D +-1 W/S +-10")
-        hint2 = Txt(2, 82, C_DIM, "I type J del K ok")
-        hint3 = Txt(2, 94, C_DIM, "L hold = cancel")
-        refresh()
-        for x in [t, v] + cs + [hint, hint2, hint3]:
-            x.kill()
-        INP.update()
-        check_back()
-        if INP.rep("A"):
-            ci = (ci - 1) % len(charset); SND.play("move")
-        elif INP.rep("D"):
-            ci = (ci + 1) % len(charset); SND.play("move")
-        elif INP.rep("W"):
-            ci = (ci - 10) % len(charset); SND.play("move")
-        elif INP.rep("S"):
-            ci = (ci + 10) % len(charset); SND.play("move")
-        elif INP.down("I"):
-            if len(text) < maxlen:
-                text += charset[ci]; SND.play("select")
-        elif INP.down("J"):
-            if text:
-                text = text[:-1]; SND.play("back")
-        elif INP.down("K"):
-            SND.play("select")
-            INP.clear_edges()
-            return text
-        INP.clear_edges()
-        time.sleep(0.03)
-
-def info_screen(title, lines, footer="J back  L hold back", wait=0.0):
-    """show text lines (scroll with W/S), returns when J pressed"""
-    scroll = 0
-    view = 10
-    t0 = time.monotonic()
-    while True:
-        if wait and time.monotonic() - t0 > wait:
-            return
-        fill_screen(C_PANEL)
-        t = Txt(2, 2, C_ACCENT, title[:26])
-        n = len(lines)
-        start = max(0, min(scroll, max(0, n - view)))
-        labs = []
-        for i in range(view):
-            idx = start + i
-            if idx >= n:
-                break
-            labs.append(Txt(2, 16 + i * 10, C_TEXT, lines[idx][:26]))
-        f = Txt(2, 118, C_DIM, footer[:26])
-        refresh()
-        for x in labs + [t, f]:
-            x.kill()
-        INP.update()
-        check_back()
-        if INP.rep("W"):
-            scroll = max(0, scroll - 1); SND.play("move")
-        elif INP.rep("S"):
-            scroll = min(max(0, n - view), scroll + 1); SND.play("move")
-        elif INP.down("J") or INP.down("I"):
-            SND.play("back")
-            INP.clear_edges()
-            return
-        INP.clear_edges()
-        time.sleep(0.03)
-
-# ============================================================================
-#  WIFI  (credentials in /wifi.json, entered via on-device config screen)
-# ============================================================================
-WIFI_FILE = "/wifi.json"
-
+	A=ms
+	if A<0:A=0
+	B=A//1000
+	if B>=60:return'%d:%02d'%(B//60,B%60)
+	if B>=10:return'%d.%d'%(B,A//100%10)
+	return'%.1f'%(A/1e3)
+def draw_menu(title,items,sel,footer='',top=0):
+	E=items;C=sel;fill_screen(C_PANEL);I=Txt(2,2,C_ACCENT,title);D=len(E);A=10;F=0
+	if D>A:F=max(0,min(C-A//2,D-A))
+	G=[]
+	for H in range(A):
+		B=F+H
+		if B>=D:break
+		J=C_YELLOW if B==C else C_TEXT;K='>'if B==C else _a;G.append(Txt(4,16+H*10,J,K+E[B][:25]))
+	L=Txt(2,118,C_DIM,footer[:26]);refresh()
+	for M in G+[I,L]:M.kill()
+def menu_select(title,items,footer='W/S choose  I ok  J back'):
+	B=items;A=0
+	while _B:
+		draw_menu(title,B,A,footer);INP.update();check_back()
+		if INP.rep(_Y):A=(A-1)%len(B);SND.play(_G)
+		elif INP.rep(_Z):A=(A+1)%len(B);SND.play(_G)
+		elif INP.down(_P):SND.play(_M);INP.clear_edges();return A
+		elif INP.down(_I):SND.play(_N);INP.clear_edges();return
+		INP.clear_edges();time.sleep(.03)
+CHARSET='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:;_-!@#$%&*()+=/<>?'
+def text_entry(title,initial='',charset=CHARSET,maxlen=24):
+	B=charset;C=initial;A=0
+	while _B:
+		fill_screen(C_PANEL);H=Txt(2,2,C_ACCENT,title[:26]);I=Txt(2,22,C_TEXT,C[-26:]+'_');D=max(0,min(A-12,len(B)-26));J=B[D:D+26];E=[]
+		for(F,G)in enumerate(J):K=C_YELLOW if D+F==A else C_DIM;E.append(Txt(2+F*6,50,K,G if G!=_a else'_'))
+		L=Txt(2,70,C_DIM,'A/D +-1 W/S +-10');M=Txt(2,82,C_DIM,'I type J del K ok');N=Txt(2,94,C_DIM,'L hold = cancel');refresh()
+		for O in[H,I]+E+[L,M,N]:O.kill()
+		INP.update();check_back()
+		if INP.rep('A'):A=(A-1)%len(B);SND.play(_G)
+		elif INP.rep('D'):A=(A+1)%len(B);SND.play(_G)
+		elif INP.rep(_Y):A=(A-10)%len(B);SND.play(_G)
+		elif INP.rep(_Z):A=(A+10)%len(B);SND.play(_G)
+		elif INP.down(_P):
+			if len(C)<maxlen:C+=B[A];SND.play(_M)
+		elif INP.down(_I):
+			if C:C=C[:-1];SND.play(_N)
+		elif INP.down(_F):SND.play(_M);INP.clear_edges();return C
+		INP.clear_edges();time.sleep(.03)
+def info_screen(title,lines,footer='J back  L hold back',wait=.0):
+	D=lines;A=0;B=10;H=time.monotonic()
+	while _B:
+		if wait and time.monotonic()-H>wait:return
+		fill_screen(C_PANEL);I=Txt(2,2,C_ACCENT,title[:26]);C=len(D);J=max(0,min(A,max(0,C-B)));E=[]
+		for F in range(B):
+			G=J+F
+			if G>=C:break
+			E.append(Txt(2,16+F*10,C_TEXT,D[G][:26]))
+		K=Txt(2,118,C_DIM,footer[:26]);refresh()
+		for L in E+[I,K]:L.kill()
+		INP.update();check_back()
+		if INP.rep(_Y):A=max(0,A-1);SND.play(_G)
+		elif INP.rep(_Z):A=min(max(0,C-B),A+1);SND.play(_G)
+		elif INP.down(_I)or INP.down(_P):SND.play(_N);INP.clear_edges();return
+		INP.clear_edges();time.sleep(.03)
+WIFI_FILE='/wifi.json'
 def load_wifi():
-    try:
-        with open(WIFI_FILE, "r") as f:
-            d = json.load(f)
-        return d.get("ssid", ""), d.get("password", "")
-    except Exception:
-        return None
-
-def save_wifi(ssid, password):
-    try:
-        with open(WIFI_FILE, "w") as f:
-            json.dump({"ssid": ssid, "password": password}, f)
-        return True
-    except Exception as e:
-        print("save wifi failed:", e)
-        return False
-
+	try:
+		with open(WIFI_FILE,'r')as B:A=json.load(B)
+		return A.get('ssid',''),A.get('password','')
+	except Exception:return
+def save_wifi(ssid,password):
+	try:
+		with open(WIFI_FILE,_C)as A:json.dump({'ssid':ssid,'password':password},A)
+		return _B
+	except Exception as B:print('save wifi failed:',B);return _D
 def wifi_config_screen():
-    """ask for SSID + password, save to /wifi.json. Returns (ssid, pw)."""
-    while True:
-        ssid = text_entry("WiFi SSID:", maxlen=32)
-        if ssid is None:
-            continue  # hold-L restarts the form
-        if not ssid:
-            msg("SSID empty")
-            continue
-        pw = text_entry("WiFi password:", maxlen=64)
-        if pw is None:
-            continue
-        save_wifi(ssid, pw)
-        SND.play("win")
-        return ssid, pw
-
+	while _B:
+		A=text_entry('WiFi SSID:',maxlen=32)
+		if A is _A:continue
+		if not A:msg('SSID empty');continue
+		B=text_entry('WiFi password:',maxlen=64)
+		if B is _A:continue
+		save_wifi(A,B);SND.play(_q);return A,B
 def wifi_connected():
-    try:
-        if wifi.radio.ipv4_address is not None:
-            return True
-    except Exception:
-        pass
-    for attr in ("is_connected", "connected"):
-        try:
-            if getattr(wifi.radio, attr):
-                return True
-        except Exception:
-            pass
-    return False
-
-def connect_wifi(ssid, password):
-    """connect with fallback connect/connect_to_ap; returns True on success"""
-    try:
-        wifi.radio.enabled = True
-    except Exception:
-        pass
-    try:
-        wifi.radio.hostname = "sprig-lichess"
-    except Exception:
-        pass
-    last_err = None
-    for _ in range(3):
-        if wifi_connected():
-            return True
-        try:
-            try:
-                wifi.radio.connect(ssid, password)
-            except (AttributeError, TypeError):
-                wifi.radio.connect_to_ap(ssid, password)
-        except Exception as e:
-            last_err = e
-            print("wifi connect error:", e)
-            time.sleep(1.0)
-    t0 = time.monotonic()
-    while not wifi_connected():
-        if time.monotonic() - t0 > 25:
-            print("wifi timeout:", last_err)
-            return False
-        time.sleep(0.4)
-    print("wifi connected:", wifi.radio.ipv4_address)
-    return True
-
+	try:
+		if wifi.radio.ipv4_address is not _A:return _B
+	except Exception:0
+	for A in('is_connected','connected'):
+		try:
+			if getattr(wifi.radio,A):return _B
+		except Exception:0
+	return _D
+def connect_wifi(ssid,password):
+	A=password
+	try:wifi.radio.enabled=_B
+	except Exception:0
+	try:wifi.radio.hostname='sprig-lichess'
+	except Exception:0
+	B=_A
+	for E in range(3):
+		if wifi_connected():return _B
+		try:
+			try:wifi.radio.connect(ssid,A)
+			except(AttributeError,TypeError):wifi.radio.connect_to_ap(ssid,A)
+		except Exception as C:B=C;print('wifi connect error:',C);time.sleep(1.)
+	D=time.monotonic()
+	while not wifi_connected():
+		if time.monotonic()-D>25:print('wifi timeout:',B);return _D
+		time.sleep(.4)
+	print('wifi connected:',wifi.radio.ipv4_address);return _B
 def wifi_setup_and_connect():
-    """load creds or run config screen, then connect. Retry loop w/ K=reconfig."""
-    while True:
-        creds = load_wifi()
-        if creds is None:
-            fill_screen(C_PANEL)
-            t = Txt(2, 40, C_ACCENT, "No wifi.json found")
-            t2 = Txt(2, 56, C_TEXT, "WiFi setup follows")
-            refresh()
-            for x in (t, t2):
-                x.kill()
-            time.sleep(0.8)
-            creds = wifi_config_screen()
-        ssid, pw = creds
-        fill_screen(C_PANEL)
-        t = Txt(2, 50, C_TEXT, "Connecting WiFi")
-        t2 = Txt(2, 64, C_DIM, ssid[:20])
-        refresh()
-        for x in (t, t2):
-            x.kill()
-        if connect_wifi(ssid, pw):
-            SND.play("found")
-            return True
-        msg("WiFi failed - K to reconfigure", 6)
-        # wait for K (reconfigure) or L (retry anyway handled by loop)
-        while True:
-            INP.update()
-            check_back()
-            if INP.down("K"):
-                SND.play("select")
-                try:
-                    import os
-                    os.remove(WIFI_FILE)
-                except Exception:
-                    pass
-                break
-            if INP.down("I"):
-                break  # retry with same creds
-            INP.clear_edges()
-            time.sleep(0.05)
-
-# ============================================================================
-#  HTTP(S) layer -- hand-rolled HTTP/1.1 over socketpool+ssl, no requests lib
-# ============================================================================
-POOL = None
-SSLCTX = None
-_last_req = 0.0
-
+	while _B:
+		A=load_wifi()
+		if A is _A:
+			fill_screen(C_PANEL);B=Txt(2,40,C_ACCENT,'No wifi.json found');C=Txt(2,56,C_TEXT,'WiFi setup follows');refresh()
+			for D in(B,C):D.kill()
+			time.sleep(.8);A=wifi_config_screen()
+		E,F=A;fill_screen(C_PANEL);B=Txt(2,50,C_TEXT,'Connecting WiFi');C=Txt(2,64,C_DIM,E[:20]);refresh()
+		for D in(B,C):D.kill()
+		if connect_wifi(E,F):SND.play('found');return _B
+		msg('WiFi failed - K to reconfigure',6)
+		while _B:
+			INP.update();check_back()
+			if INP.down(_F):
+				SND.play(_M)
+				try:import os;os.remove(WIFI_FILE)
+				except Exception:0
+				break
+			if INP.down(_P):break
+			INP.clear_edges();time.sleep(.05)
+POOL=_A
+SSLCTX=_A
+_last_req=.0
 class ApiError(Exception):
-    def __init__(self, code, body=b""):
-        self.code = code
-        try:
-            self.body = body.decode("utf-8", "ignore") if isinstance(body, bytes) else str(body)
-        except Exception:
-            self.body = ""
-        Exception.__init__(self, "HTTP %s: %s" % (code, self.body[:120]))
-
+	def __init__(A,code,body=_L):
+		B=body;A.code=code
+		try:A.body=B.decode(_b,_i)if isinstance(B,bytes)else str(B)
+		except Exception:A.body=''
+		Exception.__init__(A,'HTTP %s: %s'%(code,A.body[:120]))
 def is_timeout(e):
-    en = getattr(e, "errno", None)
-    if en in (110, 116, 11, 35, 10060, 138):
-        return True
-    if isinstance(e, TimeoutError):
-        return True
-    s = str(e).lower()
-    return "timed out" in s or "timeout" in s
-
+	B=getattr(e,'errno',_A)
+	if B in(110,116,11,35,10060,138):return _B
+	if isinstance(e,TimeoutError):return _B
+	A=str(e).lower();return'timed out'in A or'timeout'in A
 def throttle():
-    """rate limit: >=1s between non-stream requests"""
-    global _last_req
-    d = 1.05 - (time.monotonic() - _last_req)
-    if d > 0:
-        time.sleep(d)
-    _last_req = time.monotonic()
-
-def _open_socket(timeout):
-    addr = POOL.getaddrinfo(HOST, 443, POOL.AF_INET, POOL.SOCK_STREAM)[0][-1]
-    raw = POOL.socket(POOL.AF_INET, POOL.SOCK_STREAM)
-    raw.settimeout(timeout)
-    s = SSLCTX.wrap_socket(raw, server_hostname=HOST)
-    s.connect(addr)
-    return s
-
+	global _last_req;A=1.05-(time.monotonic()-_last_req)
+	if A>0:time.sleep(A)
+	_last_req=time.monotonic()
+def _open_socket(timeout):C=POOL.getaddrinfo(HOST,443,POOL.AF_INET,POOL.SOCK_STREAM)[0][-1];A=POOL.socket(POOL.AF_INET,POOL.SOCK_STREAM);A.settimeout(timeout);B=SSLCTX.wrap_socket(A,server_hostname=HOST);B.connect(C);return B
 class Reader:
-    """buffered reader over a socket"""
-    def __init__(self, sock):
-        self.s = sock
-        self.buf = b""
-
-    def fill(self):
-        d = self.s.recv(2048)
-        if not d:
-            raise EOFError("closed")
-        self.buf += d
-
-    def line(self):
-        while True:
-            i = self.buf.find(b"\n")
-            if i >= 0:
-                ln = self.buf[:i]
-                self.buf = self.buf[i + 1:]
-                return ln.rstrip(b"\r").decode("utf-8", "ignore")
-            self.fill()
-
-    def read(self, n):
-        while len(self.buf) < n:
-            self.fill()
-        d = self.buf[:n]
-        self.buf = self.buf[n:]
-        return d
-
-    def read_all(self, deadline):
-        out = self.buf
-        self.buf = b""
-        while True:
-            if time.monotonic() > deadline:
-                raise TimeoutError("body read timeout")
-            try:
-                d = self.s.recv(2048)
-            except OSError as e:
-                if is_timeout(e):
-                    continue
-                raise
-            if not d:
-                break
-            out += d
-        return out
-
-    def body(self, headers, timeout=30):
-        te = headers.get("transfer-encoding", "")
-        if "chunked" in te.lower():
-            out = b""
-            while True:
-                szln = self.line()
-                try:
-                    sz = int(szln.split(";")[0].strip() or "0", 16)
-                except Exception:
-                    sz = 0
-                if sz == 0:
-                    while True:
-                        if self.line() == "":
-                            break
-                    break
-                out += self.read(sz)
-                self.read(2)  # CRLF after chunk
-            return out
-        cl = headers.get("content-length")
-        if cl:
-            return self.read(int(cl))
-        return self.read_all(time.monotonic() + timeout)
-
-def request(method, path, body=None, accept="application/json", ctype=None,
-            timeout=30, stream=False):
-    """one HTTP/1.1 request to lichess.org. Returns (code, headers, data|Reader, sock)."""
-    throttle()
-    s = _open_socket(timeout)
-    try:
-        head = [method + " " + path + " HTTP/1.1",
-                "Host: " + HOST,
-                "User-Agent: sprig-lichess/1.0",
-                "Authorization: Bearer " + TOKEN,
-                "Accept: " + accept,
-                "Connection: close"]
-        if body is not None:
-            if isinstance(body, str):
-                body = body.encode()
-            head.append("Content-Type: " + (ctype or "application/json"))
-            head.append("Content-Length: " + str(len(body)))
-        s.write(("\r\n".join(head) + "\r\n\r\n").encode())
-        if body:
-            s.write(body)
-        r = Reader(s)
-        status = r.line()
-        parts = status.split(" ")
-        code = int(parts[1]) if len(parts) > 1 else 0
-        headers = {}
-        while True:
-            ln = r.line()
-            if ln == "":
-                break
-            k, _, v = ln.partition(":")
-            headers[k.strip().lower()] = v.strip()
-        if stream:
-            return code, headers, r, s
-        data = r.body(headers, timeout)
-        try:
-            s.close()
-        except Exception:
-            pass
-        return code, headers, data
-    except Exception:
-        try:
-            s.close()
-        except Exception:
-            pass
-        raise
-
+	def __init__(A,sock):A.s=sock;A.buf=_L
+	def fill(A):
+		B=A.s.recv(2048)
+		if not B:raise EOFError('closed')
+		A.buf+=B
+	def line(A):
+		while _B:
+			B=A.buf.find(_U)
+			if B>=0:C=A.buf[:B];A.buf=A.buf[B+1:];return C.rstrip(b'\r').decode(_b,_i)
+			A.fill()
+	def read(A,n):
+		while len(A.buf)<n:A.fill()
+		B=A.buf[:n];A.buf=A.buf[n:];return B
+	def read_all(A,deadline):
+		B=A.buf;A.buf=_L
+		while _B:
+			if time.monotonic()>deadline:raise TimeoutError('body read timeout')
+			try:C=A.s.recv(2048)
+			except OSError as D:
+				if is_timeout(D):continue
+				raise
+			if not C:break
+			B+=C
+		return B
+	def body(A,headers,timeout=30):
+		C=headers;F=C.get(_AU,'')
+		if'chunked'in F.lower():
+			D=_L
+			while _B:
+				G=A.line()
+				try:B=int(G.split(';')[0].strip()or'0',16)
+				except Exception:B=0
+				if B==0:
+					while _B:
+						if A.line()=='':break
+					break
+				D+=A.read(B);A.read(2)
+			return D
+		E=C.get('content-length')
+		if E:return A.read(int(E))
+		return A.read_all(time.monotonic()+timeout)
+def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
+	F=timeout;A=body;throttle();B=_open_socket(F)
+	try:
+		E=[method+_a+path+' HTTP/1.1','Host: '+HOST,'User-Agent: sprig-lichess/1.0','Authorization: Bearer '+TOKEN,'Accept: '+accept,'Connection: close']
+		if A is not _A:
+			if isinstance(A,str):A=A.encode()
+			E.append('Content-Type: '+(ctype or _A7));E.append('Content-Length: '+str(len(A)))
+		B.write(('\r\n'.join(E)+'\r\n\r\n').encode())
+		if A:B.write(A)
+		C=Reader(B);J=C.line();G=J.split(_a);H=int(G[1])if len(G)>1 else 0;D={}
+		while _B:
+			I=C.line()
+			if I=='':break
+			K,N,L=I.partition(':');D[K.strip().lower()]=L.strip()
+		if stream:return H,D,C,B
+		M=C.body(D,F)
+		try:B.close()
+		except Exception:0
+		return H,D,M
+	except Exception:
+		try:B.close()
+		except Exception:0
+		raise
 def qe(s):
-    """percent-encode a query value"""
-    out = []
-    for ch in str(s):
-        if ch.isalnum() or ch in "-._~":
-            out.append(ch)
-        else:
-            for b in ch.encode("utf-8"):
-                out.append("%%%02X" % b)
-    return "".join(out)
-
-def api_json(method, path, body=None, ctype=None, accept="application/json", timeout=30):
-    code, h, data = request(method, path, body=body, ctype=ctype, accept=accept,
-                            timeout=timeout)
-    if code >= 400:
-        raise ApiError(code, data if data else b"")
-    if not data:
-        return None
-    return json.loads(data.decode("utf-8", "ignore"))
-
-def api_get(path, **kw):
-    return api_json("GET", path, **kw)
-
-def api_post(path, body=None, ctype="application/x-www-form-urlencoded", **kw):
-    return api_json("POST", path, body=body, ctype=ctype, **kw)
-
-def api_delete(path, **kw):
-    return api_json("DELETE", path, **kw)
-
-def api_ndjson_list(path, timeout=60):
-    code, h, data = request("GET", path, accept="application/x-ndjson", timeout=timeout)
-    if code >= 400:
-        raise ApiError(code, data if data else b"")
-    out = []
-    for ln in data.split(b"\n"):
-        ln = ln.strip()
-        if ln:
-            try:
-                out.append(json.loads(ln.decode("utf-8", "ignore")))
-            except Exception:
-                pass
-    return out
-
-# ---------------------------------------------------------- NDJSON streams --
+	B=[]
+	for A in str(s):
+		if A.isalnum()or A in'-._~':B.append(A)
+		else:
+			for C in A.encode(_b):B.append('%%%02X'%C)
+	return''.join(B)
+def api_json(method,path,body=_A,ctype=_A,accept=_A7,timeout=30):
+	B,C,A=request(method,path,body=body,ctype=ctype,accept=accept,timeout=timeout)
+	if B>=400:raise ApiError(B,A if A else _L)
+	if not A:return
+	return json.loads(A.decode(_b,_i))
+def api_get(path,**A):return api_json('GET',path,**A)
+def api_post(path,body=_A,ctype=_AV,**A):return api_json('POST',path,body=body,ctype=ctype,**A)
+def api_delete(path,**A):return api_json('DELETE',path,**A)
+def api_ndjson_list(path,timeout=60):
+	C,E,B=request('GET',path,accept=_A8,timeout=timeout)
+	if C>=400:raise ApiError(C,B if B else _L)
+	D=[]
+	for A in B.split(_U):
+		A=A.strip()
+		if A:
+			try:D.append(json.loads(A.decode(_b,_i)))
+			except Exception:0
+	return D
 class Ndjson:
-    """incremental NDJSON reader on a chunked (or plain) HTTP response"""
-    def __init__(self, sock, headers):
-        self.s = sock
-        self.buf = b""      # raw bytes from socket
-        self.out = b""      # decoded body bytes
-        self.chunked = "chunked" in headers.get("transfer-encoding", "").lower()
-        self.chunk_left = 0
-        self.eof = False
-        self.last_data = time.monotonic()
-
-    def _recv(self):
-        try:
-            d = self.s.recv(1024)
-        except OSError as e:
-            if is_timeout(e):
-                return False
-            raise
-        if not d:
-            raise EOFError("eof")
-        self.buf += d
-        self.last_data = time.monotonic()
-        return True
-
-    def _pump(self):
-        """move bytes socket->out; False on timeout (no data right now)"""
-        if not self.chunked:
-            if self._recv():
-                self.out += self.buf
-                self.buf = b""
-                return True
-            return False
-        if self.chunk_left == 0:
-            if b"\n" not in self.buf:
-                return self._recv()
-            i = self.buf.index(b"\n")
-            szln = self.buf[:i]
-            self.buf = self.buf[i + 1:]
-            try:
-                sz = int(szln.split(b";")[0].strip() or b"0", 16)
-            except Exception:
-                sz = 0
-            if sz == 0:
-                while True:  # consume trailers
-                    if b"\n" not in self.buf:
-                        if not self._recv():
-                            return False
-                        continue
-                    i = self.buf.index(b"\n")
-                    t = self.buf[:i]
-                    self.buf = self.buf[i + 1:]
-                    if t.strip() == b"":
-                        break
-                self.eof = True
-                return True
-            self.chunk_left = sz
-            return True
-        need = self.chunk_left + 2
-        if len(self.buf) < need:
-            return self._recv()
-        self.out += self.buf[:self.chunk_left]
-        self.buf = self.buf[need:]
-        self.chunk_left = 0
-        return True
-
-    def poll(self):
-        """next line (str) or None on timeout; raises EOFError at stream end"""
-        while True:
-            if b"\n" in self.out:
-                i = self.out.index(b"\n")
-                ln = self.out[:i]
-                self.out = self.out[i + 1:]
-                return ln.decode("utf-8", "ignore").strip()
-            if self.eof:
-                if self.out:
-                    ln = self.out
-                    self.out = b""
-                    return ln.decode("utf-8", "ignore").strip()
-                raise EOFError("eof")
-            if not self._pump():
-                return None
-
+	def __init__(A,sock,headers):A.s=sock;A.buf=_L;A.out=_L;A.chunked='chunked'in headers.get(_AU,'').lower();A.chunk_left=0;A.eof=_D;A.last_data=time.monotonic()
+	def _recv(A):
+		try:B=A.s.recv(1024)
+		except OSError as C:
+			if is_timeout(C):return _D
+			raise
+		if not B:raise EOFError('eof')
+		A.buf+=B;A.last_data=time.monotonic();return _B
+	def _pump(A):
+		if not A.chunked:
+			if A._recv():A.out+=A.buf;A.buf=_L;return _B
+			return _D
+		if A.chunk_left==0:
+			if _U not in A.buf:return A._recv()
+			B=A.buf.index(_U);E=A.buf[:B];A.buf=A.buf[B+1:]
+			try:C=int(E.split(b';')[0].strip()or b'0',16)
+			except Exception:C=0
+			if C==0:
+				while _B:
+					if _U not in A.buf:
+						if not A._recv():return _D
+						continue
+					B=A.buf.index(_U);F=A.buf[:B];A.buf=A.buf[B+1:]
+					if F.strip()==_L:break
+				A.eof=_B;return _B
+			A.chunk_left=C;return _B
+		D=A.chunk_left+2
+		if len(A.buf)<D:return A._recv()
+		A.out+=A.buf[:A.chunk_left];A.buf=A.buf[D:];A.chunk_left=0;return _B
+	def poll(A):
+		while _B:
+			if _U in A.out:C=A.out.index(_U);B=A.out[:C];A.out=A.out[C+1:];return B.decode(_b,_i).strip()
+			if A.eof:
+				if A.out:B=A.out;A.out=_L;return B.decode(_b,_i).strip()
+				raise EOFError('eof')
+			if not A._pump():return
 class Stream:
-    """reconnecting NDJSON stream with backoff 1s..30s, 45s silence -> reconnect"""
-    def __init__(self, path, accept="application/x-ndjson"):
-        self.path = path
-        self.accept = accept
-        self.backoff = 1.0
-        self.nd = None
-        self._open()
-
-    def _open(self):
-        code, h, r, s = request("GET", self.path, accept=self.accept, timeout=30,
-                                stream=True)
-        if code >= 400:
-            d = r.body(h)
-            try:
-                s.close()
-            except Exception:
-                pass
-            raise ApiError(code, d)
-        s.settimeout(0.1)
-        self.nd = Ndjson(s, h)
-        self.backoff = 1.0
-
-    def _reconnect(self):
-        if self.nd is not None:
-            try:
-                self.nd.s.close()
-            except Exception:
-                pass
-            self.nd = None
-        time.sleep(self.backoff)
-        self.backoff = min(self.backoff * 2, 30.0)
-        try:
-            self._open()
-        except Exception as e:
-            print("stream reconnect failed:", e)
-
-    def poll(self):
-        """list of parsed JSON events since last call (may be empty)"""
-        out = []
-        if self.nd is None:
-            try:
-                self._open()
-            except Exception:
-                time.sleep(self.backoff)
-                self.backoff = min(self.backoff * 2, 30.0)
-            return out
-        if time.monotonic() - self.nd.last_data > 45:
-            self._reconnect()
-            return out
-        for _ in range(10):
-            try:
-                ln = self.nd.poll()
-            except (EOFError, OSError):
-                self._reconnect()
-                break
-            if ln is None:
-                break
-            if ln:
-                try:
-                    out.append(json.loads(ln))
-                except Exception:
-                    pass
-        return out
-
-    def close(self):
-        if self.nd is not None:
-            try:
-                self.nd.s.close()
-            except Exception:
-                pass
-            self.nd = None
-
-# ============================================================================
-#  CHESS LOGIC (pure python) -- board = list of 64 chars, index = r*8+f,
-#  r=0 is rank 8 (top), f=0 is file a. '' = empty.
-# ============================================================================
-KNIGHT_D = ((1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2))
-KING_D = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
-ROOK_D = ((1, 0), (-1, 0), (0, 1), (0, -1))
-BISHOP_D = ((1, 1), (1, -1), (-1, 1), (-1, -1))
-
-def sq(f, r):
-    return r * 8 + f
-
-def sq_name(s):
-    return chr(ord("a") + (s & 7)) + str(8 - (s >> 3))
-
-def name_sq(s):
-    return (ord(s[0]) - 97) + (8 - int(s[1])) * 8
-
+	def __init__(A,path,accept=_A8):A.path=path;A.accept=accept;A.backoff=1.;A.nd=_A;A._open()
+	def _open(A):
+		C,D,E,B=request('GET',A.path,accept=A.accept,timeout=30,stream=_B)
+		if C>=400:
+			F=E.body(D)
+			try:B.close()
+			except Exception:0
+			raise ApiError(C,F)
+		B.settimeout(.1);A.nd=Ndjson(B,D);A.backoff=1.
+	def _reconnect(A):
+		if A.nd is not _A:
+			try:A.nd.s.close()
+			except Exception:0
+			A.nd=_A
+		time.sleep(A.backoff);A.backoff=min(A.backoff*2,3e1)
+		try:A._open()
+		except Exception as B:print('stream reconnect failed:',B)
+	def poll(A):
+		B=[]
+		if A.nd is _A:
+			try:A._open()
+			except Exception:time.sleep(A.backoff);A.backoff=min(A.backoff*2,3e1)
+			return B
+		if time.monotonic()-A.nd.last_data>45:A._reconnect();return B
+		for D in range(10):
+			try:C=A.nd.poll()
+			except(EOFError,OSError):A._reconnect();break
+			if C is _A:break
+			if C:
+				try:B.append(json.loads(C))
+				except Exception:0
+		return B
+	def close(A):
+		if A.nd is not _A:
+			try:A.nd.s.close()
+			except Exception:0
+			A.nd=_A
+KNIGHT_D=(1,2),(2,1),(2,-1),(1,-2),(-1,-2),(-2,-1),(-2,1),(-1,2)
+KING_D=(1,0),(1,1),(0,1),(-1,1),(-1,0),(-1,-1),(0,-1),(1,-1)
+ROOK_D=(1,0),(-1,0),(0,1),(0,-1)
+BISHOP_D=(1,1),(1,-1),(-1,1),(-1,-1)
+def sq(f,r):return r*8+f
+def sq_name(s):return chr(ord('a')+(s&7))+str(8-(s>>3))
+def name_sq(s):return ord(s[0])-97+(8-int(s[1]))*8
 def parse_fen(fen):
-    parts = fen.split()
-    b = [""] * 64
-    rows = parts[0].split("/")
-    for r in range(8):
-        f = 0
-        for ch in rows[r] if r < len(rows) else "":
-            if ch.isdigit():
-                f += int(ch)
-            else:
-                if f < 8:
-                    b[r * 8 + f] = ch
-                f += 1
-    active = parts[1] if len(parts) > 1 and parts[1] in ("w", "b") else "w"
-    castling = parts[2] if len(parts) > 2 else "-"
-    ep = parts[3] if len(parts) > 3 else "-"
-    epsq = name_sq(ep) if ep != "-" and len(ep) == 2 else -1
-    half = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
-    full = int(parts[5]) if len(parts) > 5 and parts[5].isdigit() else 1
-    return [b, active, castling, epsq, half, full]
-
+	A=fen.split();F=['']*64;G=A[0].split('/')
+	for C in range(8):
+		B=0
+		for D in G[C]if C<len(G)else'':
+			if D.isdigit():B+=int(D)
+			else:
+				if B<8:F[C*8+B]=D
+				B+=1
+	H=A[1]if len(A)>1 and A[1]in(_C,_E)else _C;I=A[2]if len(A)>2 else'-';E=A[3]if len(A)>3 else'-';J=name_sq(E)if E!='-'and len(E)==2 else-1;K=int(A[4])if len(A)>4 and A[4].isdigit()else 0;L=int(A[5])if len(A)>5 and A[5].isdigit()else 1;return[F,H,I,J,K,L]
 def to_fen(st):
-    b = st[0]
-    rows = []
-    for r in range(8):
-        row = ""
-        empty = 0
-        for f in range(8):
-            p = b[r * 8 + f]
-            if p:
-                if empty:
-                    row += str(empty)
-                    empty = 0
-                row += p
-            else:
-                empty += 1
-        if empty:
-            row += str(empty)
-        rows.append(row)
-    ep = "-" if st[3] < 0 else sq_name(st[3])
-    return "%s %s %s %s %d %d" % ("/".join(rows), st[1], st[2], ep, st[4], st[5])
-
-def attacked(b, tsq, by_white):
-    """is square tsq attacked by the given color?"""
-    tf = tsq & 7
-    tr = tsq >> 3
-    pr = tr + 1 if by_white else tr - 1
-    pawn = "P" if by_white else "p"
-    if 0 <= pr < 8:
-        for df in (-1, 1):
-            f = tf + df
-            if 0 <= f < 8 and b[sq(f, pr)] == pawn:
-                return True
-    knight = "N" if by_white else "n"
-    for df, dr in KNIGHT_D:
-        f = tf + df
-        r = tr + dr
-        if 0 <= f < 8 and 0 <= r < 8 and b[sq(f, r)] == knight:
-            return True
-    king = "K" if by_white else "k"
-    for df, dr in KING_D:
-        f = tf + df
-        r = tr + dr
-        if 0 <= f < 8 and 0 <= r < 8 and b[sq(f, r)] == king:
-            return True
-    rq = ("R", "Q") if by_white else ("r", "q")
-    for df, dr in ROOK_D:
-        f = tf + df
-        r = tr + dr
-        while 0 <= f < 8 and 0 <= r < 8:
-            p = b[sq(f, r)]
-            if p:
-                if p in rq:
-                    return True
-                break
-            f += df
-            r += dr
-    bq = ("B", "Q") if by_white else ("b", "q")
-    for df, dr in BISHOP_D:
-        f = tf + df
-        r = tr + dr
-        while 0 <= f < 8 and 0 <= r < 8:
-            p = b[sq(f, r)]
-            if p:
-                if p in bq:
-                    return True
-                break
-            f += df
-            r += dr
-    return False
-
+	A=st;F=A[0];D=[]
+	for G in range(8):
+		C='';B=0
+		for H in range(8):
+			E=F[G*8+H]
+			if E:
+				if B:C+=str(B);B=0
+				C+=E
+			else:B+=1
+		if B:C+=str(B)
+		D.append(C)
+	I='-'if A[3]<0 else sq_name(A[3]);return'%s %s %s %s %d %d'%('/'.join(D),A[1],A[2],I,A[4],A[5])
+def attacked(b,tsq,by_white):
+	E=by_white;G=tsq&7;F=tsq>>3;I=F+1 if E else F-1;J=_T if E else'p'
+	if 0<=I<8:
+		for C in(-1,1):
+			A=G+C
+			if 0<=A<8 and b[sq(A,I)]==J:return _B
+	K='N'if E else'n'
+	for(C,D)in KNIGHT_D:
+		A=G+C;B=F+D
+		if 0<=A<8 and 0<=B<8 and b[sq(A,B)]==K:return _B
+	L=_F if E else _c
+	for(C,D)in KING_D:
+		A=G+C;B=F+D
+		if 0<=A<8 and 0<=B<8 and b[sq(A,B)]==L:return _B
+	M=('R',_W)if E else('r',_d)
+	for(C,D)in ROOK_D:
+		A=G+C;B=F+D
+		while 0<=A<8 and 0<=B<8:
+			H=b[sq(A,B)]
+			if H:
+				if H in M:return _B
+				break
+			A+=C;B+=D
+	N=('B',_W)if E else(_E,_d)
+	for(C,D)in BISHOP_D:
+		A=G+C;B=F+D
+		while 0<=A<8 and 0<=B<8:
+			H=b[sq(A,B)]
+			if H:
+				if H in N:return _B
+				break
+			A+=C;B+=D
+	return _D
 def pseudo_moves(st):
-    """list of (frm, to, promo, flag); flag: 0 normal, 1 double push, 2 ep, 3 castle"""
-    b, active, castling, ep = st[0], st[1], st[2], st[3]
-    white = (active == "w")
-    moves = []
-    for s in range(64):
-        p = b[s]
-        if not p or p.isupper() != white:
-            continue
-        f = s & 7
-        r = s >> 3
-        pt = p.upper()
-        if pt == "P":
-            dr = -1 if white else 1
-            start_r = 6 if white else 1
-            promo_r = 0 if white else 7
-            r1 = r + dr
-            if 0 <= r1 < 8:
-                t = sq(f, r1)
-                if not b[t]:
-                    if r1 == promo_r:
-                        for pr in "qrbn":
-                            moves.append((s, t, pr, 0))
-                    else:
-                        moves.append((s, t, "", 0))
-                        if r == start_r and not b[sq(f, r + 2 * dr)]:
-                            moves.append((s, sq(f, r + 2 * dr), "", 1))
-                for df in (-1, 1):
-                    f1 = f + df
-                    if 0 <= f1 < 8:
-                        t = sq(f1, r1)
-                        tp = b[t]
-                        if tp and tp.isupper() != white:
-                            if r1 == promo_r:
-                                for pr in "qrbn":
-                                    moves.append((s, t, pr, 0))
-                            else:
-                                moves.append((s, t, "", 0))
-                        elif t == ep and ep >= 0:
-                            moves.append((s, t, "", 2))
-        elif pt == "N" or pt == "K":
-            for df, dr in (KNIGHT_D if pt == "N" else KING_D):
-                f1 = f + df
-                r1 = r + dr
-                if 0 <= f1 < 8 and 0 <= r1 < 8:
-                    t = sq(f1, r1)
-                    tp = b[t]
-                    if not tp or tp.isupper() != white:
-                        moves.append((s, t, "", 0))
-        else:
-            dirs = ()
-            if pt == "R":
-                dirs = ROOK_D
-            elif pt == "B":
-                dirs = BISHOP_D
-            else:
-                dirs = ROOK_D + BISHOP_D
-            for df, dr in dirs:
-                f1 = f + df
-                r1 = r + dr
-                while 0 <= f1 < 8 and 0 <= r1 < 8:
-                    t = sq(f1, r1)
-                    tp = b[t]
-                    if not tp:
-                        moves.append((s, t, "", 0))
-                    else:
-                        if tp.isupper() != white:
-                            moves.append((s, t, "", 0))
-                        break
-                    f1 += df
-                    r1 += dr
-        # castling
-        if pt == "K":
-            home = sq(4, 7) if white else sq(4, 0)
-            if s == home:
-                opp = not white
-                ks = "K" if white else "k"
-                qs = "Q" if white else "q"
-                if ks in castling and not b[sq(5, r)] and not b[sq(6, r)] \
-                   and not attacked(b, home, opp) and not attacked(b, sq(5, r), opp) \
-                   and not attacked(b, sq(6, r), opp):
-                    moves.append((home, sq(6, r), "", 3))
-                if qs in castling and not b[sq(3, r)] and not b[sq(2, r)] and not b[sq(1, r)] \
-                   and not attacked(b, home, opp) and not attacked(b, sq(3, r), opp) \
-                   and not attacked(b, sq(2, r), opp):
-                    moves.append((home, sq(2, r), "", 3))
-    return moves
-
-def apply_move(st, mv):
-    """returns NEW state (copies board)"""
-    b = st[0][:]
-    frm, to, promo, flag = mv
-    active, castling, _ep, half, full = st[1], st[2], st[3], st[4], st[5]
-    p = b[frm]
-    white = p.isupper()
-    captured = b[to]
-    if flag == 2:  # en passant
-        cap = sq(to & 7, frm >> 3)
-        captured = b[cap]
-        b[cap] = ""
-    b[to] = promo.upper() if (promo and white) else (promo.lower() if promo else p)
-    b[frm] = ""
-    if flag == 3:  # castle: move rook
-        r = frm >> 3
-        if (to & 7) == 6:
-            b[sq(5, r)] = b[sq(7, r)]
-            b[sq(7, r)] = ""
-        else:
-            b[sq(3, r)] = b[sq(0, r)]
-            b[sq(0, r)] = ""
-    nc = castling
-    if p == "K":
-        nc = nc.replace("K", "").replace("Q", "")
-    elif p == "k":
-        nc = nc.replace("k", "").replace("q", "")
-    for s, ch in ((sq(7, 7), "K"), (sq(0, 7), "Q"), (sq(7, 0), "k"), (sq(0, 0), "q")):
-        if frm == s or to == s:
-            nc = nc.replace(ch, "")
-    if nc == "":
-        nc = "-"
-    nep = (frm + to) // 2 if flag == 1 else -1  # square passed over on double push
-    half = 0 if (p.upper() == "P" or captured) else half + 1
-    if active == "b":
-        full += 1
-    return [b, "b" if active == "w" else "w", nc, nep, half, full]
-
+	V='qrbn';A,W,S,T=st[0],st[1],st[2],st[3];G=W==_C;E=[]
+	for D in range(64):
+		Q=A[D]
+		if not Q or Q.isupper()!=G:continue
+		L=D&7;B=D>>3;K=Q.upper()
+		if K==_T:
+			I=-1 if G else 1;X=6 if G else 1;U=0 if G else 7;F=B+I
+			if 0<=F<8:
+				C=sq(L,F)
+				if not A[C]:
+					if F==U:
+						for R in V:E.append((D,C,R,0))
+					else:
+						E.append((D,C,'',0))
+						if B==X and not A[sq(L,B+2*I)]:E.append((D,sq(L,B+2*I),'',1))
+				for M in(-1,1):
+					H=L+M
+					if 0<=H<8:
+						C=sq(H,F);J=A[C]
+						if J and J.isupper()!=G:
+							if F==U:
+								for R in V:E.append((D,C,R,0))
+							else:E.append((D,C,'',0))
+						elif C==T and T>=0:E.append((D,C,'',2))
+		elif K=='N'or K==_F:
+			for(M,I)in KNIGHT_D if K=='N'else KING_D:
+				H=L+M;F=B+I
+				if 0<=H<8 and 0<=F<8:
+					C=sq(H,F);J=A[C]
+					if not J or J.isupper()!=G:E.append((D,C,'',0))
+		else:
+			P=()
+			if K=='R':P=ROOK_D
+			elif K=='B':P=BISHOP_D
+			else:P=ROOK_D+BISHOP_D
+			for(M,I)in P:
+				H=L+M;F=B+I
+				while 0<=H<8 and 0<=F<8:
+					C=sq(H,F);J=A[C]
+					if not J:E.append((D,C,'',0))
+					else:
+						if J.isupper()!=G:E.append((D,C,'',0))
+						break
+					H+=M;F+=I
+		if K==_F:
+			O=sq(4,7)if G else sq(4,0)
+			if D==O:
+				N=not G;Y=_F if G else _c;Z=_W if G else _d
+				if Y in S and not A[sq(5,B)]and not A[sq(6,B)]and not attacked(A,O,N)and not attacked(A,sq(5,B),N)and not attacked(A,sq(6,B),N):E.append((O,sq(6,B),'',3))
+				if Z in S and not A[sq(3,B)]and not A[sq(2,B)]and not A[sq(1,B)]and not attacked(A,O,N)and not attacked(A,sq(3,B),N)and not attacked(A,sq(2,B),N):E.append((O,sq(2,B),'',3))
+	return E
+def apply_move(st,mv):
+	C=st;A=C[0][:];D,E,H,I=mv;K,P,T,J,L=C[1],C[2],C[3],C[4],C[5];G=A[D];Q=G.isupper();M=A[E]
+	if I==2:N=sq(E&7,D>>3);M=A[N];A[N]=''
+	A[E]=H.upper()if H and Q else H.lower()if H else G;A[D]=''
+	if I==3:
+		F=D>>3
+		if E&7==6:A[sq(5,F)]=A[sq(7,F)];A[sq(7,F)]=''
+		else:A[sq(3,F)]=A[sq(0,F)];A[sq(0,F)]=''
+	B=P
+	if G==_F:B=B.replace(_F,'').replace(_W,'')
+	elif G==_c:B=B.replace(_c,'').replace(_d,'')
+	for(O,R)in((sq(7,7),_F),(sq(0,7),_W),(sq(7,0),_c),(sq(0,0),_d)):
+		if D==O or E==O:B=B.replace(R,'')
+	if B=='':B='-'
+	S=(D+E)//2 if I==1 else-1;J=0 if G.upper()==_T or M else J+1
+	if K==_E:L+=1
+	return[A,_E if K==_C else _C,B,S,J,L]
 def legal_moves(st):
-    res = []
-    white = st[1] == "w"
-    opp = not white
-    for mv in pseudo_moves(st):
-        ns = apply_move(st, mv)
-        ksq = ns[0].index("K" if white else "k")
-        if not attacked(ns[0], ksq, opp):
-            res.append(mv)
-    return res
-
-def in_check(st):
-    white = st[1] == "w"
-    ksq = st[0].index("K" if white else "k")
-    return attacked(st[0], ksq, not white), ksq
-
+	A=[];B=st[1]==_C;E=not B
+	for C in pseudo_moves(st):
+		D=apply_move(st,C);F=D[0].index(_F if B else _c)
+		if not attacked(D[0],F,E):A.append(C)
+	return A
+def in_check(st):A=st[1]==_C;B=st[0].index(_F if A else _c);return attacked(st[0],B,not A),B
 def outcome(st):
-    """None if ongoing, else (kind, winner_color or None)"""
-    chk, ksq = in_check(st)
-    if not legal_moves(st):
-        if chk:
-            return ("mate", "b" if st[1] == "w" else "w")
-        return ("stalemate", None)
-    if st[4] >= 100:
-        return ("draw50", None)
-    # insufficient material
-    pieces = [p for p in st[0] if p]
-    if all(p.upper() in ("K", "B", "N") for p in pieces):
-        if len(pieces) <= 3:
-            return ("insufficient", None)
-        if len(pieces) == 4 and all(p.upper() in ("K", "B") for p in pieces):
-            return ("insufficient", None)
-    return None
-
-def uci_of(mv):
-    return sq_name(mv[0]) + sq_name(mv[1]) + mv[2]
-
-def parse_uci(st, u):
-    """find legal move matching a UCI string like e2e4 / e7e8q"""
-    if len(u) < 4:
-        return None
-    try:
-        frm = name_sq(u[0:2])
-        to = name_sq(u[2:4])
-    except Exception:
-        return None
-    promo = u[4].lower() if len(u) > 4 else ""
-    for mv in legal_moves(st):
-        if mv[0] == frm and mv[1] == to and mv[2] == promo:
-            return mv
-    if promo == "":  # be lenient: default promotion piece = queen
-        for mv in legal_moves(st):
-            if mv[0] == frm and mv[1] == to and mv[2] == "q":
-                return mv
-    return None
-
-def san_of(st, mv):
-    frm, to, promo, flag = mv
-    b = st[0]
-    p = b[frm]
-    pt = p.upper()
-    if flag == 3:
-        s = "O-O" if (to & 7) == 6 else "O-O-O"
-    else:
-        s = ""
-        if pt != "P":
-            s += pt
-            others = [m for m in legal_moves(st)
-                      if m[1] == to and m[0] != frm and b[m[0]] == p]
-            if others:
-                sf = any((m[0] & 7) == (frm & 7) for m in others)
-                sr = any((m[0] >> 3) == (frm >> 3) for m in others)
-                if not sf:
-                    s += chr(ord("a") + (frm & 7))
-                elif not sr:
-                    s += str(8 - (frm >> 3))
-                else:
-                    s += sq_name(frm)
-        if b[to] or flag == 2:
-            if pt == "P":
-                s += chr(ord("a") + (frm & 7))
-            s += "x"
-        s += sq_name(to)
-        if promo:
-            s += "=" + promo.upper()
-    ns = apply_move(st, mv)
-    chk, ksq = in_check(ns)
-    if chk:
-        s += "#" if not legal_moves(ns) else "+"
-    return s
-
-def san_to_move(st, token):
-    """match a SAN token against legal moves (for PGN parsing)"""
-    t = token.strip().rstrip("+#?!").replace("0", "O")
-    for mv in legal_moves(st):
-        if san_of(st, mv).rstrip("+#?!") == t:
-            return mv
-    return None
-
+	C='insufficient';A=st;D,E=in_check(A)
+	if not legal_moves(A):
+		if D:return _t,_E if A[1]==_C else _C
+		return _AW,_A
+	if A[4]>=100:return'draw50',_A
+	B=[A for A in A[0]if A]
+	if all(A.upper()in(_F,'B','N')for A in B):
+		if len(B)<=3:return C,_A
+		if len(B)==4 and all(A.upper()in(_F,'B')for A in B):return C,_A
+def uci_of(mv):return sq_name(mv[0])+sq_name(mv[1])+mv[2]
+def parse_uci(st,u):
+	if len(u)<4:return
+	try:B=name_sq(u[0:2]);C=name_sq(u[2:4])
+	except Exception:return
+	D=u[4].lower()if len(u)>4 else''
+	for A in legal_moves(st):
+		if A[0]==B and A[1]==C and A[2]==D:return A
+	if D=='':
+		for A in legal_moves(st):
+			if A[0]==B and A[1]==C and A[2]==_d:return A
+def san_of(st,mv):
+	B,C,G,H=mv;D=st[0];I=D[B];E=I.upper()
+	if H==3:A='O-O'if C&7==6 else'O-O-O'
+	else:
+		A=''
+		if E!=_T:
+			A+=E;F=[A for A in legal_moves(st)if A[1]==C and A[0]!=B and D[A[0]]==I]
+			if F:
+				K=any(A[0]&7==B&7 for A in F);L=any(A[0]>>3==B>>3 for A in F)
+				if not K:A+=chr(ord('a')+(B&7))
+				elif not L:A+=str(8-(B>>3))
+				else:A+=sq_name(B)
+		if D[C]or H==2:
+			if E==_T:A+=chr(ord('a')+(B&7))
+			A+='x'
+		A+=sq_name(C)
+		if G:A+='='+G.upper()
+	J=apply_move(st,mv);M,N=in_check(J)
+	if M:A+='#'if not legal_moves(J)else'+'
+	return A
+def san_to_move(st,token):
+	B='+#?!';C=token.strip().rstrip(B).replace('0','O')
+	for A in legal_moves(st):
+		if san_of(st,A).rstrip(B)==C:return A
 class ChessGame:
-    """mutable game: initial fen + applied UCI move list"""
-    def __init__(self, fen=STARTPOS):
-        self.initial_fen = fen
-        self.st = parse_fen(fen)
-        self.moves = []
-
-    @property
-    def board(self):
-        return self.st[0]
-
-    @property
-    def active(self):
-        return self.st[1]
-
-    def fen(self):
-        return to_fen(self.st)
-
-    def push_uci(self, u):
-        mv = parse_uci(self.st, u)
-        if mv is None:
-            return False
-        self.st = apply_move(self.st, mv)
-        self.moves.append(u if u[4:5] else uci_of(mv))
-        return True
-
-    def push_san(self, token):
-        mv = san_to_move(self.st, token)
-        if mv is None:
-            return False
-        self.st = apply_move(self.st, mv)
-        self.moves.append(uci_of(mv))
-        return True
-
-    def set_moves(self, moves):
-        """sync with a full UCI list (handles takebacks by rebuilding)"""
-        moves = [m for m in moves if m]
-        if len(moves) >= len(self.moves) and moves[:len(self.moves)] == self.moves:
-            for u in moves[len(self.moves):]:
-                if not self.push_uci(u):
-                    self.rebuild(moves)
-                    return
-        else:
-            self.rebuild(moves)
-
-    def rebuild(self, moves=None):
-        self.st = parse_fen(self.initial_fen)
-        self.moves = []
-        for u in (moves if moves is not None else self.moves):
-            if not self.push_uci(u):
-                break
-
-    def legal(self):
-        return legal_moves(self.st)
-
-    def check_sq(self):
-        chk, ksq = in_check(self.st)
-        return ksq if chk else -1
-
-# --- PGN movetext parsing (fallback for puzzle games without fen) ----------
+	def __init__(A,fen=STARTPOS):A.initial_fen=fen;A.st=parse_fen(fen);A.moves=[]
+	@property
+	def board(self):return self.st[0]
+	@property
+	def active(self):return self.st[1]
+	def fen(A):return to_fen(A.st)
+	def push_uci(A,u):
+		B=parse_uci(A.st,u)
+		if B is _A:return _D
+		A.st=apply_move(A.st,B);A.moves.append(u if u[4:5]else uci_of(B));return _B
+	def push_san(A,token):
+		B=san_to_move(A.st,token)
+		if B is _A:return _D
+		A.st=apply_move(A.st,B);A.moves.append(uci_of(B));return _B
+	def set_moves(A,moves):
+		B=moves;B=[A for A in B if A]
+		if len(B)>=len(A.moves)and B[:len(A.moves)]==A.moves:
+			for C in B[len(A.moves):]:
+				if not A.push_uci(C):A.rebuild(B);return
+		else:A.rebuild(B)
+	def rebuild(A,moves=_A):
+		B=moves;A.st=parse_fen(A.initial_fen);A.moves=[]
+		for C in B if B is not _A else A.moves:
+			if not A.push_uci(C):break
+	def legal(A):return legal_moves(A.st)
+	def check_sq(A):B,C=in_check(A.st);return C if B else-1
 def pgn_moves(pgn):
-    """extract SAN move tokens from a PGN string"""
-    out = []
-    # remove comments and variations
-    res = []
-    depth = 0
-    i = 0
-    while i < len(pgn):
-        ch = pgn[i]
-        if ch == "{":
-            j = pgn.find("}", i)
-            i = (j + 1) if j >= 0 else len(pgn)
-            continue
-        if ch == "(":
-            depth += 1
-            i += 1
-            continue
-        if ch == ")":
-            depth = max(0, depth - 1)
-            i += 1
-            continue
-        if depth == 0:
-            res.append(ch)
-        i += 1
-    text = "".join(res)
-    # drop tag lines
-    lines = [ln for ln in text.split("\n") if not ln.strip().startswith("[")]
-    text = " ".join(lines)
-    for tok in text.split():
-        t = tok.strip()
-        if not t:
-            continue
-        if t in ("1-0", "0-1", "1/2-1/2", "*"):
-            continue
-        if t.startswith("$"):
-            continue
-        if t.rstrip(".").isdigit() and set(t) <= set("0123456789."):
-            continue
-        if t.endswith("...") or t.endswith(".."):
-            t = t.rstrip(".")
-        if t:
-            out.append(t)
-    return out
-
-def perft(st, d):
-    if d == 0:
-        return 1
-    n = 0
-    for mv in legal_moves(st):
-        n += perft(apply_move(st, mv), d - 1)
-    return n
-
-# ============================================================================
-#  BOARD RENDERER -- 128x128 board on the left, 32px panel on the right.
-#  Only changed 16x16 tiles are redrawn (dirty tracking), then one refresh.
-# ============================================================================
-TILE = 16
-
-def draw_sprite(piece, px, py):
-    spr = SPRITES[piece]
-    for dy in range(16):
-        row = spr[dy]
-        base = (py + dy) * 160 + px
-        for dx in range(16):
-            ch = row[dx]
-            if ch != ".":
-                BMP[base + dx] = SPRITE_PAL[ch]
-
+	C=pgn;G=[];H=[];D=0;B=0
+	while B<len(C):
+		E=C[B]
+		if E=='{':I=C.find('}',B);B=I+1 if I>=0 else len(C);continue
+		if E=='(':D+=1;B+=1;continue
+		if E==')':D=max(0,D-1);B+=1;continue
+		if D==0:H.append(E)
+		B+=1
+	F=''.join(H);J=[A for A in F.split('\n')if not A.strip().startswith('[')];F=_a.join(J)
+	for K in F.split():
+		A=K.strip()
+		if not A:continue
+		if A in('1-0','0-1','1/2-1/2','*'):continue
+		if A.startswith('$'):continue
+		if A.rstrip('.').isdigit()and set(A)<=set('0123456789.'):continue
+		if A.endswith('...')or A.endswith('..'):A=A.rstrip('.')
+		if A:G.append(A)
+	return G
+def perft(st,d):
+	if d==0:return 1
+	A=0
+	for B in legal_moves(st):A+=perft(apply_move(st,B),d-1)
+	return A
+TILE=16
+def draw_sprite(piece,px,py):
+	D=SPRITES[piece]
+	for A in range(16):
+		E=(py+A)*160+px;F=A*16
+		for B in range(16):
+			C=D[F+B]
+			if C:BMP[E+B]=C
 class BoardView:
-    def __init__(self, game, orient="w"):
-        self.game = game
-        self.orient = orient
-        self.cursor = sq(4, 4) if orient == "w" else sq(4, 3)
-        self.sel = -1
-        self.dots = {}       # to_sq -> is_capture
-        self.last_move = None
-        self.check_sq = -1
-        self.anim = None     # dict(piece, x0,y0,x1,y1, t0, dur)
-        self.blink = True
-        self._blink_t = time.monotonic()
-        self.dirty = set()
-        for tx in range(10):
-            for ty in range(8):
-                self.dirty.add((tx, ty))
-        # panel labels (x=128..160 -> 5 chars at 6px)
-        self.lab_top = Txt(128, 2, C_TEXT, "")
-        self.lab_topclk = Txt(128, 12, C_TEXT, "")
-        self.lab_botclk = Txt(128, 84, C_TEXT, "")
-        self.lab_bot = Txt(128, 96, C_TEXT, "")
-        self.lab_move = Txt(128, 50, C_DIM, "")
-        self.lab_msg = Txt(128, 62, C_YELLOW, "")
-        self.lab_extra = Txt(128, 74, C_DIM, "")
-
-    # -- coordinate mapping -------------------------------------------------
-    def tile_of(self, s):
-        f = s & 7
-        r = s >> 3
-        if self.orient == "w":
-            return f, r
-        return 7 - f, 7 - r
-
-    def sq_at(self, tx, ty):
-        if self.orient == "w":
-            return ty * 8 + tx
-        return (7 - ty) * 8 + (7 - tx)
-
-    def mark(self, s):
-        tx, ty = self.tile_of(s)
-        self.dirty.add((tx, ty))
-
-    def mark_all(self):
-        for tx in range(10):
-            for ty in range(8):
-                self.dirty.add((tx, ty))
-
-    # -- drawing ------------------------------------------------------------
-    def _fill_tile(self, tx, ty, c):
-        x0 = tx * TILE
-        y0 = ty * TILE
-        for y in range(TILE):
-            base = (y0 + y) * 160 + x0
-            for x in range(TILE):
-                BMP[base + x] = c
-
-    def _draw_sprite(self, piece, px, py):
-        draw_sprite(piece, px, py)
-
-    def draw_tile(self, tx, ty):
-        if tx >= 8:
-            self._fill_tile(tx, ty, C_PANEL)
-            return
-        s = self.sq_at(tx, ty)
-        f = s & 7
-        r = s >> 3
-        light = (f + r) % 2 == 0
-        c = C_LIGHT if light else C_DARK
-        if self.last_move and (s == self.last_move[0] or s == self.last_move[1]):
-            c = C_LIGHT_HL if light else C_DARK_HL
-        if s == self.check_sq:
-            c = C_LIGHT_CHK if light else C_DARK_CHK
-        self._fill_tile(tx, ty, c)
-        x0 = tx * TILE
-        y0 = ty * TILE
-        # legal move dots / rings
-        if s in self.dots:
-            dc = C_DOT_L if light else C_DOT_D
-            cx = x0 + 8
-            cy = y0 + 8
-            if self.dots[s]:  # capture: ring
-                for dy in range(-5, 6):
-                    for dx in range(-5, 6):
-                        d2 = dx * dx + dy * dy
-                        if 16 <= d2 <= 25:
-                            BMP[(cy + dy) * 160 + cx + dx] = dc
-            else:  # quiet: filled dot
-                for dy in range(-3, 4):
-                    for dx in range(-3, 4):
-                        if dx * dx + dy * dy <= 9:
-                            BMP[(cy + dy) * 160 + cx + dx] = dc
-        # piece (skip squares involved in an active animation)
-        p = self.game.board[s]
-        if p and self.anim:
-            frm, to = self.anim["frm"], self.anim["to"]
-            if s == frm or s == to:
-                p = ""
-        if p:
-            self._draw_sprite(p, x0, y0)
-        # cursor (blinking border)
-        if s == self.cursor and self.blink:
-            for i in range(16):
-                BMP[y0 * 160 + x0 + i] = C_CURSOR
-                BMP[(y0 + 15) * 160 + x0 + i] = C_CURSOR
-                BMP[(y0 + i) * 160 + x0] = C_CURSOR
-                BMP[(y0 + i) * 160 + x0 + 15] = C_CURSOR
-
-    def draw_anim_piece(self):
-        if not self.anim:
-            return
-        a = self.anim
-        t = (time.monotonic() - a["t0"]) / a["dur"]
-        if t >= 1.0:
-            self.anim = None
-            self.mark(a["frm"])
-            self.mark(a["to"])
-            return
-        e = 1 - (1 - t) * (1 - t)  # ease-out
-        px = int(a["x0"] + (a["x1"] - a["x0"]) * e)
-        py = int(a["y0"] + (a["y1"] - a["y0"]) * e)
-        self._draw_sprite(a["piece"], px, py)
-        self.mark(a["frm"])
-        self.mark(a["to"])
-
-    def start_anim(self, frm, to, piece, dur=0.18):
-        x0, y0 = self.tile_of(frm)
-        x1, y1 = self.tile_of(to)
-        self.anim = {"frm": frm, "to": to, "piece": piece,
-                     "x0": x0 * TILE, "y0": y0 * TILE,
-                     "x1": x1 * TILE, "y1": y1 * TILE,
-                     "t0": time.monotonic(), "dur": dur}
-        self.mark(frm)
-        self.mark(to)
-
-    def redraw(self):
-        # blink toggle
-        now = time.monotonic()
-        if now - self._blink_t > 0.45:
-            self._blink_t = now
-            self.blink = not self.blink
-            self.mark(self.cursor)
-        if self.anim:
-            self.draw_anim_piece()
-        for (tx, ty) in self.dirty:
-            self.draw_tile(tx, ty)
-        self.dirty.clear()
-        refresh()
-
-    # -- panel text -----------------------------------------------------------
-    def set_panel(self, top="", topclk="", botclk="", bot="", move="", m="", extra=""):
-        self.lab_top.set(top[:5])
-        self.lab_topclk.set(topclk[:5])
-        self.lab_botclk.set(botclk[:5])
-        self.lab_bot.set(bot[:5])
-        self.lab_move.set(move[:5])
-        self.lab_msg.set(m[:5])
-        self.lab_extra.set(extra[:5])
-
-    def kill(self):
-        for x in (self.lab_top, self.lab_topclk, self.lab_botclk, self.lab_bot,
-                  self.lab_move, self.lab_msg, self.lab_extra):
-            x.kill()
-
-    # -- interaction helpers --------------------------------------------------
-    def move_cursor(self, df, dr):
-        f = self.cursor & 7
-        r = self.cursor >> 3
-        if self.orient == "w":
-            nf = f + df
-            nr = r + dr
-        else:
-            nf = f - df
-            nr = r - dr
-        nf = max(0, min(7, nf))
-        nr = max(0, min(7, nr))
-        nc = sq(nf, nr)
-        if nc != self.cursor:
-            self.mark(self.cursor)
-            self.cursor = nc
-            self.mark(self.cursor)
-            SND.play("move")
-
-    def select(self, s):
-        self.sel = s
-        self.dots = {}
-        p = self.game.board[s]
-        if p:
-            for mv in self.game.legal():
-                if mv[0] == s:
-                    self.dots[mv[1]] = self.game.board[mv[1]] != "" or mv[3] == 2
-        for d in self.dots:
-            self.mark(d)
-        self.mark(s)
-
-    def deselect(self):
-        if self.sel >= 0:
-            self.mark(self.sel)
-        for d in self.dots:
-            self.mark(d)
-        self.sel = -1
-        self.dots = {}
-
-    def flip(self):
-        self.orient = "b" if self.orient == "w" else "w"
-        self.mark_all()
-
-    def sync_from_game(self, last_two=True):
-        """update check highlight + last move from game state"""
-        cs = self.game.check_sq()
-        if cs != self.check_sq:
-            if self.check_sq >= 0:
-                self.mark(self.check_sq)
-            self.check_sq = cs
-            if cs >= 0:
-                self.mark(cs)
-        lm = None
-        if self.game.moves:
-            u = self.game.moves[-1]
-            try:
-                lm = (name_sq(u[0:2]), name_sq(u[2:4]))
-            except Exception:
-                lm = None
-        if lm != self.last_move:
-            if self.last_move:
-                self.mark(self.last_move[0])
-                self.mark(self.last_move[1])
-            self.last_move = lm
-            if lm:
-                self.mark(lm[0])
-                self.mark(lm[1])
-
-# ------------------------------------------------------- promotion dialog --
+	def __init__(A,game,orient=_C):
+		B=orient;A.game=game;A.orient=B;A.cursor=sq(4,4)if B==_C else sq(4,3);A.sel=-1;A.dots={};A.last_move=_A;A.check_sq=-1;A.anim=_A;A.blink=_B;A._blink_t=time.monotonic();A.dirty=set()
+		for C in range(10):
+			for D in range(8):A.dirty.add((C,D))
+		A.lab_top=Txt(128,2,C_TEXT,'');A.lab_topclk=Txt(128,12,C_TEXT,'');A.lab_botclk=Txt(128,84,C_TEXT,'');A.lab_bot=Txt(128,96,C_TEXT,'');A.lab_move=Txt(128,50,C_DIM,'');A.lab_msg=Txt(128,62,C_YELLOW,'');A.lab_extra=Txt(128,74,C_DIM,'')
+	def tile_of(C,s):
+		A=s&7;B=s>>3
+		if C.orient==_C:return A,B
+		return 7-A,7-B
+	def sq_at(A,tx,ty):
+		if A.orient==_C:return ty*8+tx
+		return(7-ty)*8+(7-tx)
+	def mark(A,s):B,C=A.tile_of(s);A.dirty.add((B,C))
+	def mark_all(A):
+		for B in range(10):
+			for C in range(8):A.dirty.add((B,C))
+	def _fill_tile(F,tx,ty,c):
+		A=tx*TILE;B=ty*TILE
+		for C in range(TILE):
+			D=(B+C)*160+A
+			for E in range(TILE):BMP[D+E]=c
+	def _draw_sprite(A,piece,px,py):draw_sprite(piece,px,py)
+	def draw_tile(A,tx,ty):
+		G=tx
+		if G>=8:A._fill_tile(G,ty,C_PANEL);return
+		B=A.sq_at(G,ty);O=B&7;P=B>>3;H=(O+P)%2==0;K=C_LIGHT if H else C_DARK
+		if A.last_move and(B==A.last_move[0]or B==A.last_move[1]):K=C_LIGHT_HL if H else C_DARK_HL
+		if B==A.check_sq:K=C_LIGHT_CHK if H else C_DARK_CHK
+		A._fill_tile(G,ty,K);E=G*TILE;F=ty*TILE
+		if B in A.dots:
+			L=C_DOT_L if H else C_DOT_D;M=E+8;N=F+8
+			if A.dots[B]:
+				for C in range(-5,6):
+					for D in range(-5,6):
+						Q=D*D+C*C
+						if 16<=Q<=25:BMP[(N+C)*160+M+D]=L
+			else:
+				for C in range(-3,4):
+					for D in range(-3,4):
+						if D*D+C*C<=9:BMP[(N+C)*160+M+D]=L
+		I=A.game.board[B]
+		if I and A.anim:
+			R,S=A.anim[_u],A.anim[_v]
+			if B==R or B==S:I=''
+		if I:A._draw_sprite(I,E,F)
+		if B==A.cursor and A.blink:
+			for J in range(16):BMP[F*160+E+J]=C_CURSOR;BMP[(F+15)*160+E+J]=C_CURSOR;BMP[(F+J)*160+E]=C_CURSOR;BMP[(F+J)*160+E+15]=C_CURSOR
+	def draw_anim_piece(B):
+		if not B.anim:return
+		A=B.anim;C=(time.monotonic()-A['t0'])/A['dur']
+		if C>=1.:B.anim=_A;B.mark(A[_u]);B.mark(A[_v]);return
+		D=1-(1-C)*(1-C);E=int(A['x0']+(A['x1']-A['x0'])*D);F=int(A['y0']+(A['y1']-A['y0'])*D);B._draw_sprite(A['piece'],E,F);B.mark(A[_u]);B.mark(A[_v])
+	def start_anim(A,frm,to,piece,dur=.18):B=frm;C,D=A.tile_of(B);E,F=A.tile_of(to);A.anim={_u:B,_v:to,'piece':piece,'x0':C*TILE,'y0':D*TILE,'x1':E*TILE,'y1':F*TILE,'t0':time.monotonic(),'dur':dur};A.mark(B);A.mark(to)
+	def redraw(A):
+		B=time.monotonic()
+		if B-A._blink_t>.45:A._blink_t=B;A.blink=not A.blink;A.mark(A.cursor)
+		if A.anim:A.draw_anim_piece()
+		for(C,D)in A.dirty:A.draw_tile(C,D)
+		A.dirty.clear();refresh()
+	def set_panel(A,top='',topclk='',botclk='',bot='',move='',m='',extra=''):A.lab_top.set(top[:5]);A.lab_topclk.set(topclk[:5]);A.lab_botclk.set(botclk[:5]);A.lab_bot.set(bot[:5]);A.lab_move.set(move[:5]);A.lab_msg.set(m[:5]);A.lab_extra.set(extra[:5])
+	def kill(A):
+		for B in(A.lab_top,A.lab_topclk,A.lab_botclk,A.lab_bot,A.lab_move,A.lab_msg,A.lab_extra):B.kill()
+	def move_cursor(A,df,dr):
+		D=A.cursor&7;E=A.cursor>>3
+		if A.orient==_C:B=D+df;C=E+dr
+		else:B=D-df;C=E-dr
+		B=max(0,min(7,B));C=max(0,min(7,C));F=sq(B,C)
+		if F!=A.cursor:A.mark(A.cursor);A.cursor=F;A.mark(A.cursor);SND.play(_G)
+	def select(A,s):
+		A.sel=s;A.dots={};C=A.game.board[s]
+		if C:
+			for B in A.game.legal():
+				if B[0]==s:A.dots[B[1]]=A.game.board[B[1]]!=''or B[3]==2
+		for D in A.dots:A.mark(D)
+		A.mark(s)
+	def deselect(A):
+		if A.sel>=0:A.mark(A.sel)
+		for B in A.dots:A.mark(B)
+		A.sel=-1;A.dots={}
+	def flip(A):A.orient=_E if A.orient==_C else _C;A.mark_all()
+	def sync_from_game(A,last_two=_B):
+		C=A.game.check_sq()
+		if C!=A.check_sq:
+			if A.check_sq>=0:A.mark(A.check_sq)
+			A.check_sq=C
+			if C>=0:A.mark(C)
+		B=_A
+		if A.game.moves:
+			D=A.game.moves[-1]
+			try:B=name_sq(D[0:2]),name_sq(D[2:4])
+			except Exception:B=_A
+		if B!=A.last_move:
+			if A.last_move:A.mark(A.last_move[0]);A.mark(A.last_move[1])
+			A.last_move=B
+			if B:A.mark(B[0]);A.mark(B[1])
 def promo_dialog(color):
-    """choose promotion piece; A/D select, I confirm, J cancel.
-       returns 'q','r','b','n' or None"""
-    pieces = ["q", "r", "b", "n"]
-    sel = 0
-    # (no label pool needed)
-    while True:
-        # dim box in the middle of the board
-        for ty in range(2, 6):
-            for tx in range(1, 7):
-                for y in range(TILE):
-                    base = ((ty * TILE + y) * 160) + tx * TILE
-                    for x in range(TILE):
-                        BMP[base + x] = C_BOX
-        for i, pc in enumerate(pieces):
-            piece = pc.upper() if color == "w" else pc
-            draw_sprite(piece, (1 + i) * TILE + 8, 2 * TILE + 8)
-            if i == sel:
-                x0 = (1 + i) * TILE
-                y0 = 2 * TILE
-                for k in range(16):
-                    BMP[y0 * 160 + x0 + k] = C_YELLOW
-                    BMP[(y0 + 15) * 160 + x0 + k] = C_YELLOW
-                    BMP[(y0 + k) * 160 + x0] = C_YELLOW
-                    BMP[(y0 + k) * 160 + x0 + 15] = C_YELLOW
-        t = Txt(40, 100, C_TEXT, "Promote")
-        refresh()
-        t.kill()
-        INP.update()
-        check_back()
-        if INP.rep("A"):
-            sel = (sel - 1) % 4; SND.play("move")
-        elif INP.rep("D"):
-            sel = (sel + 1) % 4; SND.play("move")
-        elif INP.down("I"):
-            SND.play("promo")
-            INP.clear_edges()
-            return pieces[sel]
-        elif INP.down("J"):
-            SND.play("back")
-            INP.clear_edges()
-            return None
-        INP.clear_edges()
-        time.sleep(0.03)
-
-# ============================================================================
-#  SCREENS
-# ============================================================================
-MY_NAME = "me"
-MY_ID = ""
-
+	F=[_d,'r',_E,'n'];A=0
+	while _B:
+		for H in range(2,6):
+			for I in range(1,7):
+				for J in range(TILE):
+					K=(H*TILE+J)*160+I*TILE
+					for L in range(TILE):BMP[K+L]=C_BOX
+		for(E,G)in enumerate(F):
+			M=G.upper()if color==_C else G;draw_sprite(M,(1+E)*TILE+8,2*TILE+8)
+			if E==A:
+				B=(1+E)*TILE;C=2*TILE
+				for D in range(16):BMP[C*160+B+D]=C_YELLOW;BMP[(C+15)*160+B+D]=C_YELLOW;BMP[(C+D)*160+B]=C_YELLOW;BMP[(C+D)*160+B+15]=C_YELLOW
+		N=Txt(40,100,C_TEXT,'Promote');refresh();N.kill();INP.update();check_back()
+		if INP.rep('A'):A=(A-1)%4;SND.play(_G)
+		elif INP.rep('D'):A=(A+1)%4;SND.play(_G)
+		elif INP.down(_P):SND.play('promo');INP.clear_edges();return F[A]
+		elif INP.down(_I):SND.play(_N);INP.clear_edges();return
+		INP.clear_edges();time.sleep(.03)
+MY_NAME='me'
+MY_ID=''
 def splash():
-    fill_screen(C_PANEL)
-    t1 = Txt(28, 30, C_ACCENT, "SPRIG")
-    t2 = Txt(20, 48, C_TEXT, "lichess")
-    t3 = Txt(8, 100, C_DIM, "v1.0")
-    # a few pieces sliding in
-    pieces = ["N", "P", "Q", "K"]
-    targets = [20, 60, 100, 136]
-    for frame in range(14):
-        e = frame / 13.0
-        e = 1 - (1 - e) * (1 - e)
-        for i, pc in enumerate(pieces):
-            x = int(160 + (targets[i] - 160) * e)
-            # erase previous strip
-            for y in range(64, 96):
-                for xx in range(0, 160):
-                    BMP[y * 160 + xx] = C_PANEL
-            for i2, pc2 in enumerate(pieces):
-                x2 = int(160 + (targets[i2] - 160) * e)
-                draw_sprite(pc2, x2, 72)
-        refresh()
-        time.sleep(0.03)
-    for x in (t1, t2, t3):
-        pass
-    refresh()
-    SND.play("boot")
-    time.sleep(0.7)
-    for x in (t1, t2, t3):
-        x.kill()
-    fill_screen(C_PANEL)
-    refresh()
-
-def wait_event(stream, types, timeout=30, cancel=True):
-    """poll a stream until an event of one of the given types; None on timeout/cancel"""
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < timeout:
-        for ev in stream.poll():
-            if ev.get("type") in types:
-                return ev
-        INP.update()
-        check_back()
-        if cancel and INP.down("J"):
-            INP.clear_edges()
-            return None
-        INP.clear_edges()
-        time.sleep(0.02)
-    return None
-
-def banner(title, text):
-    """draw a non-blocking status screen; returns label list to kill later"""
-    fill_screen(C_PANEL)
-    t = Txt(2, 2, C_ACCENT, title[:26])
-    labs = [t] + [Txt(2, 24 + i * 12, C_TEXT, ln[:26])
-                  for i, ln in enumerate(text.split("\n")[:8])]
-    refresh()
-    return labs
-
-def status_screen(title, text, wait=2.5):
-    fill_screen(C_PANEL)
-    t = Txt(2, 2, C_ACCENT, title[:26])
-    lines = text.split("\n")
-    labs = [Txt(2, 20 + i * 10, C_TEXT, ln[:26]) for i, ln in enumerate(lines[:10])]
-    refresh()
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < wait:
-        INP.update()
-        check_back()
-        if INP.down("I") or INP.down("J"):
-            break
-        INP.clear_edges()
-        time.sleep(0.05)
-    for x in [t] + labs:
-        x.kill()
-
-# ---------------------------------------------------------------- Play ------
-CONTROLS = [("Rapid 10+0", 10, 0), ("Rapid 10+5", 10, 5),
-            ("Classical 15+10", 15, 10), ("Classical 30+0", 30, 0),
-            ("Classical 30+20", 30, 20)]
-
+	fill_screen(C_PANEL);C=Txt(28,30,C_ACCENT,'SPRIG');D=Txt(20,48,C_TEXT,'lichess');E=Txt(8,100,C_DIM,'v1.0');F=['N',_T,_W,_F];G=[20,60,100,136]
+	for H in range(14):
+		A=H/13.;A=1-(1-A)*(1-A)
+		for(I,O)in enumerate(F):
+			B=int(160+(G[I]-160)*A)
+			for J in range(64,96):
+				for K in range(0,160):BMP[J*160+K]=C_PANEL
+			for(L,M)in enumerate(F):N=int(160+(G[L]-160)*A);draw_sprite(M,N,72)
+		refresh();time.sleep(.03)
+	for B in(C,D,E):0
+	refresh();SND.play('boot');time.sleep(.7)
+	for B in(C,D,E):B.kill()
+	fill_screen(C_PANEL);refresh()
+def wait_event(stream,types,timeout=30,cancel=_B):
+	B=time.monotonic()
+	while time.monotonic()-B<timeout:
+		for A in stream.poll():
+			if A.get(_R)in types:return A
+		INP.update();check_back()
+		if cancel and INP.down(_I):INP.clear_edges();return
+		INP.clear_edges();time.sleep(.02)
+def banner(title,text):fill_screen(C_PANEL);A=Txt(2,2,C_ACCENT,title[:26]);B=[A]+[Txt(2,24+A*12,C_TEXT,B[:26])for(A,B)in enumerate(text.split('\n')[:8])];refresh();return B
+def status_screen(title,text,wait=2.5):
+	fill_screen(C_PANEL);A=Txt(2,2,C_ACCENT,title[:26]);B=text.split('\n');C=[Txt(2,20+A*10,C_TEXT,B[:26])for(A,B)in enumerate(B[:10])];refresh();D=time.monotonic()
+	while time.monotonic()-D<wait:
+		INP.update();check_back()
+		if INP.down(_P)or INP.down(_I):break
+		INP.clear_edges();time.sleep(.05)
+	for E in[A]+C:E.kill()
+CONTROLS=[('Rapid 10+0',10,0),('Rapid 10+5',10,5),('Classical 15+10',15,10),('Classical 30+0',30,0),('Classical 30+20',30,20)]
 def play_menu():
-    items = [c[0] for c in CONTROLS] + ["Challenge player", "Lobby (events)",
-                                         "Ongoing games", "Back"]
-    while True:
-        sel = menu_select("Play", items)
-        if sel is None or sel == len(items) - 1:
-            return
-        try:
-            if sel < len(CONTROLS):
-                gid = seek_game(CONTROLS[sel][1], CONTROLS[sel][2])
-            elif sel == len(CONTROLS):
-                gid = challenge_flow()
-            elif sel == len(CONTROLS) + 1:
-                gid = lobby_flow()
-            else:
-                gid = ongoing_flow()
-            if gid:
-                game_screen(gid)
-        except Back:
-            return
-        except ApiError as e:
-            SND.play("error")
-            status_screen("API %s" % e.code, e.body[:80], 3)
-        gc.collect()
-
-def seek_game(minutes, inc):
-    """open event stream + seek stream; returns game id or None"""
-    ev = Stream("/api/stream/event")
-    body = "rated=true&time=%d&increment=%d&color=random" % (minutes, inc)
-    code, h, r, s = request("POST", "/api/board/seek", body=body,
-                            ctype="application/x-www-form-urlencoded",
-                            accept="application/x-ndjson", timeout=30, stream=True)
-    if code >= 400:
-        d = r.body(h)
-        s.close()
-        ev.close()
-        raise ApiError(code, d)
-    s.settimeout(0.1)
-    seek_nd = Ndjson(s, h)
-    labs = banner("Seeking %d+%d" % (minutes, inc), "J cancel\nL hold back")
-    try:
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < 180:
-            for e in ev.poll():
-                if e.get("type") == "gameStart":
-                    return e["game"]["id"]
-            try:
-                ln = seek_nd.poll()
-                if ln:
-                    try:
-                        e = json.loads(ln)
-                        if e.get("type") == "gameStart":
-                            return e["game"]["id"]
-                    except Exception:
-                        pass
-            except (EOFError, OSError):
-                pass
-            INP.update()
-            check_back()
-            if INP.down("J"):
-                INP.clear_edges()
-                try:
-                    api_delete("/api/board/seek")
-                except Exception:
-                    pass
-                return None
-            INP.clear_edges()
-            time.sleep(0.03)
-        return None
-    finally:
-        for x in labs:
-            x.kill()
-        try:
-            s.close()
-        except Exception:
-            pass
-        ev.close()
-
+	C=[A[0]for A in CONTROLS]+['Challenge player','Lobby (events)',_AX,'Back']
+	while _B:
+		A=menu_select('Play',C)
+		if A is _A or A==len(C)-1:return
+		try:
+			if A<len(CONTROLS):B=seek_game(CONTROLS[A][1],CONTROLS[A][2])
+			elif A==len(CONTROLS):B=challenge_flow()
+			elif A==len(CONTROLS)+1:B=lobby_flow()
+			else:B=ongoing_flow()
+			if B:game_screen(B)
+		except Back:return
+		except ApiError as D:SND.play(_O);status_screen(_A9%D.code,D.body[:80],3)
+		gc.collect()
+def seek_game(minutes,inc):
+	H='/api/board/seek';D=minutes;C=Stream(_AA);I='rated=true&time=%d&increment=%d&color=random'%(D,inc);E,F,J,B=request('POST',H,body=I,ctype=_AV,accept=_A8,timeout=30,stream=_B)
+	if E>=400:K=J.body(F);B.close();C.close();raise ApiError(E,K)
+	B.settimeout(.1);L=Ndjson(B,F);M=banner('Seeking %d+%d'%(D,inc),'J cancel\nL hold back')
+	try:
+		N=time.monotonic()
+		while time.monotonic()-N<180:
+			for A in C.poll():
+				if A.get(_R)==_w:return A[_l][_J]
+			try:
+				G=L.poll()
+				if G:
+					try:
+						A=json.loads(G)
+						if A.get(_R)==_w:return A[_l][_J]
+					except Exception:0
+			except(EOFError,OSError):0
+			INP.update();check_back()
+			if INP.down(_I):
+				INP.clear_edges()
+				try:api_delete(H)
+				except Exception:0
+				return
+			INP.clear_edges();time.sleep(.03)
+		return
+	finally:
+		for O in M:O.kill()
+		try:B.close()
+		except Exception:0
+		C.close()
 def challenge_flow():
-    name = text_entry("Challenge user:", charset=CHARSET[:62] + "-_", maxlen=20)
-    if not name:
-        return None
-    body = "rated=false&clock.limit=600&clock.increment=0&color=random"
-    res = api_post("/api/board/challenge/" + qe(name), body=body)
-    cid = res.get("challenge", {}).get("id")
-    if not cid:
-        status_screen("Challenge", "failed", 2)
-        return None
-    labs = banner("Challenge sent", "%s\nJ cancel" % name[:12])
-    ev = Stream("/api/stream/event")
-    try:
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < 90:
-            for e in ev.poll():
-                if e.get("type") == "gameStart":
-                    return e["game"]["id"]
-                if e.get("type") == "challengeCanceled":
-                    status_screen("Challenge", "canceled", 2)
-                    return None
-            INP.update()
-            check_back()
-            if INP.down("J"):
-                INP.clear_edges()
-                try:
-                    api_post("/api/challenge/%s/cancel" % cid, body="")
-                except Exception:
-                    pass
-                return None
-            INP.clear_edges()
-            time.sleep(0.03)
-        return None
-    finally:
-        for x in labs:
-            x.kill()
-        ev.close()
-
+	E='Challenge';A=text_entry('Challenge user:',charset=CHARSET[:62]+'-_',maxlen=20)
+	if not A:return
+	F='rated=false&clock.limit=600&clock.increment=0&color=random';G=api_post('/api/board/challenge/'+qe(A),body=F);C=G.get(_AB,{}).get(_J)
+	if not C:status_screen(E,'failed',2);return
+	H=banner('Challenge sent','%s\nJ cancel'%A[:12]);D=Stream(_AA)
+	try:
+		I=time.monotonic()
+		while time.monotonic()-I<90:
+			for B in D.poll():
+				if B.get(_R)==_w:return B[_l][_J]
+				if B.get(_R)=='challengeCanceled':status_screen(E,'canceled',2);return
+			INP.update();check_back()
+			if INP.down(_I):
+				INP.clear_edges()
+				try:api_post('/api/challenge/%s/cancel'%C,body='')
+				except Exception:0
+				return
+			INP.clear_edges();time.sleep(.03)
+		return
+	finally:
+		for J in H:J.kill()
+		D.close()
 def lobby_flow():
-    """listen to the event stream; accept/decline challenges, auto-open games"""
-    ev = Stream("/api/stream/event")
-    labs = banner("Lobby", "listening...\nL hold back")
-    try:
-        while True:
-            for e in ev.poll():
-                t = e.get("type")
-                if t == "gameStart":
-                    return e["game"]["id"]
-                if t == "challenge":
-                    ch = e.get("challenge", {})
-                    cid = ch.get("id")
-                    by = (ch.get("challenger") or {}).get("name", "?")
-                    cl = ch.get("timeControl", {})
-                    tc = cl.get("limit", 0) // 60 if cl.get("type") == "clock" else "?"
-                    inc = cl.get("increment", 0) if cl.get("type") == "clock" else 0
-                    items = ["Accept", "Decline"]
-                    fill_screen(C_PANEL)
-                    tt = Txt(2, 20, C_ACCENT, "Challenge!")
-                    l1 = Txt(2, 40, C_TEXT, by[:13])
-                    l2 = Txt(2, 52, C_TEXT, "%s+%s" % (tc, inc))
-                    refresh()
-                    SND.play("offer")
-                    sel = menu_select("From %s" % by[:12], items, footer="I accept J decline")
-                    for x in (tt, l1, l2):
-                        x.kill()
-                    if sel == 0:
-                        api_post("/api/challenge/%s/accept" % cid, body="")
-                    else:
-                        try:
-                            api_post("/api/challenge/%s/decline" % cid, body="")
-                        except Exception:
-                            pass
-                elif t == "gameFinish":
-                    pass
-            INP.update()
-            check_back()
-            INP.clear_edges()
-            time.sleep(0.03)
-    finally:
-        for x in labs:
-            x.kill()
-        ev.close()
-
+	I='clock';F=Stream(_AA);J=banner('Lobby','listening...\nL hold back')
+	try:
+		while _B:
+			for B in F.poll():
+				C=B.get(_R)
+				if C==_w:return B[_l][_J]
+				if C==_AB:
+					D=B.get(_AB,{});G=D.get(_J);H=(D.get('challenger')or{}).get(_S,_H);A=D.get('timeControl',{});K=A.get('limit',0)//60 if A.get(_R)==I else _H;L=A.get('increment',0)if A.get(_R)==I else 0;M=['Accept','Decline'];fill_screen(C_PANEL);N=Txt(2,20,C_ACCENT,'Challenge!');O=Txt(2,40,C_TEXT,H[:13]);P=Txt(2,52,C_TEXT,'%s+%s'%(K,L));refresh();SND.play('offer');Q=menu_select('From %s'%H[:12],M,footer='I accept J decline')
+					for E in(N,O,P):E.kill()
+					if Q==0:api_post('/api/challenge/%s/accept'%G,body='')
+					else:
+						try:api_post('/api/challenge/%s/decline'%G,body='')
+						except Exception:0
+				elif C=='gameFinish':0
+			INP.update();check_back();INP.clear_edges();time.sleep(.03)
+	finally:
+		for E in J:E.kill()
+		F.close()
 def ongoing_flow():
-    try:
-        data = api_get("/api/account/playing")
-    except ApiError:
-        return None
-    now = data.get("nowPlaying", [])
-    if not now:
-        status_screen("Ongoing", "none", 2)
-        return None
-    items = []
-    for g in now:
-        opp = (g.get("opponent") or {}).get("username", "?")
-        items.append("%s %s" % (g.get("color", "?"), opp[:12]))
-    sel = menu_select("Ongoing games", items)
-    if sel is None:
-        return None
-    return now[sel].get("gameId")
-
-# ------------------------------------------------------------- Live game ----
+	try:E=api_get('/api/account/playing')
+	except ApiError:return
+	A=E.get('nowPlaying',[])
+	if not A:status_screen('Ongoing','none',2);return
+	B=[]
+	for C in A:F=(C.get('opponent')or{}).get(_m,_H);B.append(_AC%(C.get('color',_H),F[:12]))
+	D=menu_select(_AX,B)
+	if D is _A:return
+	return A[D].get(_x)
 class LiveGame:
-    def __init__(self, game_id):
-        self.id = game_id
-        self.stream = Stream("/api/board/game/stream/" + game_id)
-        self.game = None
-        self.my_color = "w"
-        self.names = {"w": "?", "b": "?"}
-        self.ratings = {"w": 0, "b": 0}
-        self.wtime = 0
-        self.btime = 0
-        self.winc = 0
-        self.binc = 0
-        self.recv_t = time.monotonic()
-        self.status = "started"
-        self.winner = None
-        self.offers = {"w": False, "b": False}   # draw offers
-        self.takes = {"w": False, "b": False}    # takeback offers
-        self.gone = False
-        self.view = None
-        self.result_shown = False
-        self.panel_msg = ""
-        self.panel_msg_t = 0
-        self.last_sec = -1
-
-    def clock(self, color):
-        base = self.wtime if color == "w" else self.btime
-        if self.game and self.game.active == color and self.status == "started":
-            base -= int((time.monotonic() - self.recv_t) * 1000)
-        return max(0, base)
-
-    def handle(self, ev):
-        t = ev.get("type")
-        if t == "gameFull":
-            self.game = ChessGame(ev.get("initialFen") or STARTPOS)
-            for c, key in (("w", "white"), ("b", "black")):
-                p = ev.get(key) or {}
-                self.names[c] = (p.get("name") or p.get("id") or "?")[:5]
-                self.ratings[c] = p.get("rating") or 0
-                if MY_ID and str(p.get("id", "")).lower() == MY_ID:
-                    self.my_color = c
-            st = ev.get("state") or {}
-            self.game.set_moves((st.get("moves") or "").split())
-            self.apply_state(st)
-        elif t == "gameState":
-            if self.game is None:
-                return
-            pre_board = self.game.board[:]
-            pre_n = len(self.game.moves)
-            moves = (ev.get("moves") or "").split()
-            self.game.set_moves(moves)
-            self.apply_state(ev)
-            if len(self.game.moves) > pre_n:
-                u = self.game.moves[-1]
-                try:
-                    frm = name_sq(u[0:2])
-                    to = name_sq(u[2:4])
-                except Exception:
-                    frm = to = -1
-                if self.view and frm >= 0:
-                    piece = self.game.board[to]
-                    self.view.start_anim(frm, to, piece)
-                    cap = pre_board[to] != "" or (piece.upper() == "P" and (to & 7) != (frm & 7) and pre_board[to] == "")
-                    if self.game.check_sq() >= 0:
-                        SND.play("check")
-                    elif cap:
-                        SND.play("capture")
-                    else:
-                        SND.play("move")
-                self.view.sync_from_game() if self.view else None
-        elif t == "chatLine":
-            self.panel_msg = (ev.get("username", "")[:2] + ":" + ev.get("text", ""))[:5]
-            self.panel_msg_t = time.monotonic()
-        elif t == "opponentGone":
-            self.gone = ev.get("gone", False)
-            self.panel_msg = "gone" if self.gone else "back"
-            self.panel_msg_t = time.monotonic()
-
-    def apply_state(self, st):
-        self.wtime = st.get("wtime", self.wtime)
-        self.btime = st.get("btime", self.btime)
-        self.winc = st.get("winc", self.winc)
-        self.binc = st.get("binc", self.binc)
-        self.recv_t = time.monotonic()
-        if "status" in st:
-            self.status = st.get("status", self.status)
-        if "winner" in st:
-            self.winner = st.get("winner")
-        self.offers["w"] = bool(st.get("wdraw", False))
-        self.offers["b"] = bool(st.get("bdraw", False))
-        self.takes["w"] = bool(st.get("wtakeback", False))
-        self.takes["b"] = bool(st.get("btakeback", False))
-        if self.status != "started" and not self.result_shown:
-            self.result_shown = True
-            res = {"mate": "Checkmate", "resign": "Resigned", "outoftime": "Flag",
-                   "draw": "Draw", "stalemate": "Stalemate", "timeout": "Timeout",
-                   "variantEnd": "Variant end", "cheat": "Cheat", "noStart": "No start"}.get(self.status, self.status)
-            if self.winner:
-                won = self.winner == self.my_color
-                self.panel_msg = "WIN!" if won else "LOSS"
-                SND.play("win" if won else "lose")
-            else:
-                self.panel_msg = "DRAW"
-                SND.play("draw")
-            self.panel_msg_t = time.monotonic()
-            self.result_text = res
-
+	def __init__(A,game_id):B=game_id;A.id=B;A.stream=Stream('/api/board/game/stream/'+B);A.game=_A;A.my_color=_C;A.names={_C:_H,_E:_H};A.ratings={_C:0,_E:0};A.wtime=0;A.btime=0;A.winc=0;A.binc=0;A.recv_t=time.monotonic();A.status=_K;A.winner=_A;A.offers={_C:_D,_E:_D};A.takes={_C:_D,_E:_D};A.gone=_D;A.view=_A;A.result_shown=_D;A.panel_msg='';A.panel_msg_t=0;A.last_sec=-1
+	def clock(A,color):
+		B=color;C=A.wtime if B==_C else A.btime
+		if A.game and A.game.active==B and A.status==_K:C-=int((time.monotonic()-A.recv_t)*1000)
+		return max(0,C)
+	def handle(A,ev):
+		B=ev;D=B.get(_R)
+		if D==_n:
+			A.game=ChessGame(B.get(_AY)or STARTPOS)
+			for(G,L)in((_C,_Q),(_E,_V)):
+				E=B.get(L)or{};A.names[G]=(E.get(_S)or E.get(_J)or _H)[:5];A.ratings[G]=E.get(_AD)or 0
+				if MY_ID and str(E.get(_J,'')).lower()==MY_ID:A.my_color=G
+			H=B.get('state')or{};A.game.set_moves((H.get(_e)or'').split());A.apply_state(H)
+		elif D=='gameState':
+			if A.game is _A:return
+			I=A.game.board[:];M=len(A.game.moves);N=(B.get(_e)or'').split();A.game.set_moves(N);A.apply_state(B)
+			if len(A.game.moves)>M:
+				J=A.game.moves[-1]
+				try:F=name_sq(J[0:2]);C=name_sq(J[2:4])
+				except Exception:F=C=-1
+				if A.view and F>=0:
+					K=A.game.board[C];A.view.start_anim(F,C,K);O=I[C]!=''or K.upper()==_T and C&7!=F&7 and I[C]==''
+					if A.game.check_sq()>=0:SND.play(_A6)
+					elif O:SND.play('capture')
+					else:SND.play(_G)
+				A.view.sync_from_game()if A.view else _A
+		elif D=='chatLine':A.panel_msg=(B.get(_m,'')[:2]+':'+B.get('text',''))[:5];A.panel_msg_t=time.monotonic()
+		elif D=='opponentGone':A.gone=B.get('gone',_D);A.panel_msg='gone'if A.gone else _N;A.panel_msg_t=time.monotonic()
+	def apply_state(A,st):
+		B=st;A.wtime=B.get('wtime',A.wtime);A.btime=B.get('btime',A.btime);A.winc=B.get('winc',A.winc);A.binc=B.get('binc',A.binc);A.recv_t=time.monotonic()
+		if _AE in B:A.status=B.get(_AE,A.status)
+		if _AF in B:A.winner=B.get(_AF)
+		A.offers[_C]=bool(B.get('wdraw',_D));A.offers[_E]=bool(B.get('bdraw',_D));A.takes[_C]=bool(B.get('wtakeback',_D));A.takes[_E]=bool(B.get('btakeback',_D))
+		if A.status!=_K and not A.result_shown:
+			A.result_shown=_B;D={_t:'Checkmate','resign':'Resigned','outoftime':'Flag',_s:'Draw',_AW:'Stalemate','timeout':'Timeout','variantEnd':'Variant end','cheat':'Cheat','noStart':'No start'}.get(A.status,A.status)
+			if A.winner:C=A.winner==A.my_color;A.panel_msg='WIN!'if C else'LOSS';SND.play(_q if C else _r)
+			else:A.panel_msg='DRAW';SND.play(_s)
+			A.panel_msg_t=time.monotonic();A.result_text=D
 def game_screen(game_id):
-    lg = LiveGame(game_id)
-    try:
-        ev = wait_event(lg.stream, ("gameFull",), timeout=20)
-        if ev is None:
-            return
-        lg.handle(ev)
-        view = BoardView(lg.game, lg.my_color)
-        lg.view = view
-        view.sync_from_game()
-        view.mark_all()
-
-        while True:
-            for ev in lg.stream.poll():
-                lg.handle(ev)
-                if lg.view:
-                    lg.view.sync_from_game()
-            INP.update()
-            check_back()
-            # cursor
-            if INP.rep("W"):
-                view.move_cursor(0, -1)
-            elif INP.rep("S"):
-                view.move_cursor(0, 1)
-            elif INP.rep("A"):
-                view.move_cursor(-1, 0)
-            elif INP.rep("D"):
-                view.move_cursor(1, 0)
-            elif INP.down("I"):
-                s = view.cursor
-                p = lg.game.board[s]
-                my_piece = p and ((p.isupper() and lg.my_color == "w") or (p.islower() and lg.my_color == "b"))
-                if view.sel < 0:
-                    if my_piece and lg.status == "started":
-                        view.select(s)
-                        SND.play("select")
-                else:
-                    if s == view.sel:
-                        view.deselect()
-                        SND.play("back")
-                    elif s in view.dots:
-                        # build uci
-                        mv = None
-                        promo = ""
-                        for m in lg.game.legal():
-                            if m[0] == view.sel and m[1] == s:
-                                if m[2]:
-                                    promo = promo_dialog(lg.my_color)
-                                    if promo is None:
-                                        mv = None
-                                        break
-                                    if m[2] == promo:
-                                        mv = m
-                                else:
-                                    mv = m
-                        if mv is not None:
-                            uci = uci_of(mv)
-                            view.deselect()
-                            try:
-                                api_post("/api/board/game/%s/move/%s" % (lg.id, uci), body="")
-                                lg.game.push_uci(uci)
-                                view.start_anim(mv[0], mv[1], lg.game.board[mv[1]])
-                                if lg.game.check_sq() >= 0:
-                                    SND.play("check")
-                                else:
-                                    SND.play("move")
-                                view.sync_from_game()
-                            except ApiError as e:
-                                SND.play("error")
-                                lg.panel_msg = "rej"
-                                lg.panel_msg_t = time.monotonic()
-                                print("move rejected:", e.code)
-                        else:
-                            SND.play("error")
-                    elif my_piece:
-                        view.deselect()
-                        view.select(s)
-                        SND.play("select")
-                    else:
-                        view.deselect()
-                        SND.play("back")
-            elif INP.down("J"):
-                if view.sel >= 0:
-                    view.deselect()
-                    SND.play("back")
-            elif INP.down("K"):
-                if game_menu(lg, view):
-                    return
-            # clocks + panel (~10 Hz)
-            now = time.monotonic()
-            if int(now * 10) != lg.last_sec:
-                lg.last_sec = int(now * 10)
-                top = "b" if lg.my_color == "w" else "w"
-                bot = lg.my_color
-                ctop = lg.clock(top)
-                cbot = lg.clock(bot)
-
-                view.set_panel(
-                    top=lg.names[top],
-                    topclk=fmt_clock(ctop),
-                    botclk=fmt_clock(cbot),
-                    bot=lg.names[bot],
-                    move=(lg.game.moves[-1] if lg.game.moves else ""),
-                    m=(lg.panel_msg if now - lg.panel_msg_t < 6 else ("gone" if lg.gone else "")),
-                    extra=lg.status[:5] if lg.status != "started" else "")
-                # red clock under 10s
-                if min(ctop, cbot) < 10000 and lg.status == "started":
-                    if lg.game.active == top and ctop < 10000:
-                        view.lab_topclk.l.color = C_RED
-                    if lg.game.active == bot and cbot < 10000:
-                        view.lab_botclk.l.color = C_RED
-                else:
-                    view.lab_topclk.l.color = C_TEXT
-                    view.lab_botclk.l.color = C_TEXT
-                if lg.status == "started" and min(ctop, cbot) < 10000 and int(now * 2) != getattr(lg, "_tick", -1):
-                    lg._tick = int(now * 2)
-                    SND.play("tick")
-            view.redraw()
-            INP.clear_edges()
-            time.sleep(0.01)
-    finally:
-        lg.stream.close()
-        if lg.view:
-            lg.view.kill()
-
-def game_menu(lg, view):
-    """K menu inside a live game"""
-    opp = "b" if lg.my_color == "w" else "w"
-    entries = []
-    if lg.status == "started":
-        entries.append(("Resign", lambda: do_resign(lg)))
-        if lg.offers[opp]:
-            entries.append(("Accept draw", lambda: api_post("/api/board/game/%s/draw/yes" % lg.id, body="")))
-        else:
-            entries.append(("Offer draw", lambda: api_post("/api/board/game/%s/draw/yes" % lg.id, body="")))
-        if lg.offers[opp]:
-            entries.append(("Decline draw", lambda: api_post("/api/board/game/%s/draw/no" % lg.id, body="")))
-        if lg.takes[opp]:
-            entries.append(("Accept takeback", lambda: api_post("/api/board/game/%s/takeback/yes" % lg.id, body="")))
-        else:
-            entries.append(("Offer takeback", lambda: api_post("/api/board/game/%s/takeback/yes" % lg.id, body="")))
-        entries.append(("Claim victory", lambda: api_post("/api/board/game/%s/claim-victory" % lg.id, body="")))
-    entries.append(("Flip board", view.flip))
-    entries.append(("Opening", lambda: explorer_screen(lg.game.moves)))
-    entries.append(("Eval", lambda: eval_screen(lg.game.fen())))
-    entries.append(("Close", None))
-    sel = menu_select("Game menu", [e[0] for e in entries])
-    if sel is None:
-        return None
-    label, fn = entries[sel]
-    if fn is None:
-        return "close"
-    try:
-        fn()
-        SND.play("select")
-    except ApiError as e:
-        SND.play("error")
-        print("action failed:", e.code, e.body[:80])
-    except Back:
-        pass
-    return None
-
+	A=LiveGame(game_id)
+	try:
+		G=wait_event(A.stream,(_n,),timeout=20)
+		if G is _A:return
+		A.handle(G);B=BoardView(A.game,A.my_color);A.view=B;B.sync_from_game();B.mark_all()
+		while _B:
+			for G in A.stream.poll():
+				A.handle(G)
+				if A.view:A.view.sync_from_game()
+			INP.update();check_back()
+			if INP.rep(_Y):B.move_cursor(0,-1)
+			elif INP.rep(_Z):B.move_cursor(0,1)
+			elif INP.rep('A'):B.move_cursor(-1,0)
+			elif INP.rep('D'):B.move_cursor(1,0)
+			elif INP.down(_P):
+				D=B.cursor;J=A.game.board[D];N=J and(J.isupper()and A.my_color==_C or J.islower()and A.my_color==_E)
+				if B.sel<0:
+					if N and A.status==_K:B.select(D);SND.play(_M)
+				elif D==B.sel:B.deselect();SND.play(_N)
+				elif D in B.dots:
+					C=_A;K=''
+					for E in A.game.legal():
+						if E[0]==B.sel and E[1]==D:
+							if E[2]:
+								K=promo_dialog(A.my_color)
+								if K is _A:C=_A;break
+								if E[2]==K:C=E
+							else:C=E
+					if C is not _A:
+						O=uci_of(C);B.deselect()
+						try:
+							api_post('/api/board/game/%s/move/%s'%(A.id,O),body='');A.game.push_uci(O);B.start_anim(C[0],C[1],A.game.board[C[1]])
+							if A.game.check_sq()>=0:SND.play(_A6)
+							else:SND.play(_G)
+							B.sync_from_game()
+						except ApiError as P:SND.play(_O);A.panel_msg='rej';A.panel_msg_t=time.monotonic();print('move rejected:',P.code)
+					else:SND.play(_O)
+				elif N:B.deselect();B.select(D);SND.play(_M)
+				else:B.deselect();SND.play(_N)
+			elif INP.down(_I):
+				if B.sel>=0:B.deselect();SND.play(_N)
+			elif INP.down(_F):
+				if game_menu(A,B):return
+			F=time.monotonic()
+			if int(F*10)!=A.last_sec:
+				A.last_sec=int(F*10);L=_E if A.my_color==_C else _C;M=A.my_color;H=A.clock(L);I=A.clock(M);B.set_panel(top=A.names[L],topclk=fmt_clock(H),botclk=fmt_clock(I),bot=A.names[M],move=A.game.moves[-1]if A.game.moves else'',m=A.panel_msg if F-A.panel_msg_t<6 else'gone'if A.gone else'',extra=A.status[:5]if A.status!=_K else'')
+				if min(H,I)<10000 and A.status==_K:
+					if A.game.active==L and H<10000:B.lab_topclk.l.color=C_RED
+					if A.game.active==M and I<10000:B.lab_botclk.l.color=C_RED
+				else:B.lab_topclk.l.color=C_TEXT;B.lab_botclk.l.color=C_TEXT
+				if A.status==_K and min(H,I)<10000 and int(F*2)!=getattr(A,'_tick',-1):A._tick=int(F*2);SND.play('tick')
+			B.redraw();INP.clear_edges();time.sleep(.01)
+	finally:
+		A.stream.close()
+		if A.view:A.view.kill()
+def game_menu(lg,view):
+	H='/api/board/game/%s/takeback/yes';G='/api/board/game/%s/draw/yes';A=lg;C=_E if A.my_color==_C else _C;B=[]
+	if A.status==_K:
+		B.append(('Resign',lambda:do_resign(A)))
+		if A.offers[C]:B.append(('Accept draw',lambda:api_post(G%A.id,body='')))
+		else:B.append(('Offer draw',lambda:api_post(G%A.id,body='')))
+		if A.offers[C]:B.append(('Decline draw',lambda:api_post('/api/board/game/%s/draw/no'%A.id,body='')))
+		if A.takes[C]:B.append(('Accept takeback',lambda:api_post(H%A.id,body='')))
+		else:B.append(('Offer takeback',lambda:api_post(H%A.id,body='')))
+		B.append(('Claim victory',lambda:api_post('/api/board/game/%s/claim-victory'%A.id,body='')))
+	B.append((_AG,view.flip));B.append((_AH,lambda:explorer_screen(A.game.moves)));B.append(('Eval',lambda:eval_screen(A.game.fen())));B.append((_AI,_A));D=menu_select('Game menu',[A[0]for A in B])
+	if D is _A:return
+	I,E=B[D]
+	if E is _A:return'close'
+	try:E();SND.play(_M)
+	except ApiError as F:SND.play(_O);print('action failed:',F.code,F.body[:80])
+	except Back:0
 def do_resign(lg):
-    sel = menu_select("Resign?", ["Yes, resign", "No"])
-    if sel == 0:
-        api_post("/api/board/game/%s/resign" % lg.id, body="")
-        SND.play("lose")
-
-# ------------------------------------------------------------- Puzzles ------
+	A=menu_select('Resign?',['Yes, resign','No'])
+	if A==0:api_post('/api/board/game/%s/resign'%lg.id,body='');SND.play(_r)
 def puzzle_menu():
-    sel = menu_select("Puzzles", ["Daily puzzle", "Next puzzle", "Back"])
-    if sel == 0:
-        puzzle_screen("daily")
-    elif sel == 1:
-        puzzle_screen("next")
-
+	A=menu_select('Puzzles',['Daily puzzle',_AZ,'Back'])
+	if A==0:puzzle_screen(_y)
+	elif A==1:puzzle_screen('next')
 def load_puzzle(mode):
-    data = api_get("/api/puzzle/daily" if mode == "daily" else "/api/puzzle/next")
-    puz = data.get("puzzle", {})
-    gm = data.get("game", {})
-    fen = puz.get("fen") or gm.get("fen")
-    if fen:
-        game = ChessGame(fen)
-    else:
-        game = ChessGame(STARTPOS)
-        mv = gm.get("moves")
-        if mv:
-            for u in mv:
-                game.push_uci(u)
-        elif gm.get("pgn"):
-            for tok in pgn_moves(gm["pgn"]):
-                if not game.push_san(tok):
-                    break
-    return puz, game
-
+	H='pgn';G='fen';C=api_get('/api/puzzle/daily'if mode==_y else'/api/puzzle/next');D=C.get(_AJ,{});A=C.get(_l,{});E=D.get(G)or A.get(G)
+	if E:B=ChessGame(E)
+	else:
+		B=ChessGame(STARTPOS);F=A.get(_e)
+		if F:
+			for I in F:B.push_uci(I)
+		elif A.get(H):
+			for J in pgn_moves(A[H]):
+				if not B.push_san(J):break
+	return D,B
 def puzzle_screen(mode):
-    while True:
-        try:
-            puz, game = load_puzzle(mode)
-        except ApiError as e:
-            SND.play("error")
-            status_screen("Puzzle error", str(e.code), 2.5)
-            return
-        pid = puz.get("id", "")
-        solution = puz.get("solution", [])
-        rating = puz.get("rating", 0)
-        themes = ",".join((puz.get("themes") or [])[:3])
-        view = BoardView(game, "w" if game.active == "w" else "b")
-        view.sync_from_game()
-        view.mark_all()
-        solved = False
-        status_screen("Puzzle", "R:%d %s\nI solve  K skip" % (rating, themes[:12]), 2.0)
-        try:
-            while True:
-                INP.update()
-                check_back()
-                if INP.rep("W"):
-                    view.move_cursor(0, -1)
-                elif INP.rep("S"):
-                    view.move_cursor(0, 1)
-                elif INP.rep("A"):
-                    view.move_cursor(-1, 0)
-                elif INP.rep("D"):
-                    view.move_cursor(1, 0)
-                elif INP.down("I"):
-                    s = view.cursor
-                    p = game.board[s]
-                    mine = p and ((p.isupper() and game.active == "w") or (p.islower() and game.active == "b"))
-                    if view.sel < 0:
-                        if mine:
-                            view.select(s)
-                            SND.play("select")
-                    else:
-                        if s == view.sel:
-                            view.deselect()
-                        elif s in view.dots:
-                            mv = None
-                            promo = ""
-                            for m in game.legal():
-                                if m[0] == view.sel and m[1] == s:
-                                    if m[2]:
-                                        promo = promo_dialog(game.active)
-                                        if promo is None:
-                                            break
-                                        if m[2] == promo:
-                                            mv = m
-                                    else:
-                                        mv = m
-                            if mv is not None:
-                                uci = uci_of(mv)
-                                view.deselect()
-                                correct = bool(solution) and uci == solution[0]
-                                if not correct and solution and len(uci) == len(solution[0]):
-                                    # allow prefix-less compare
-                                    correct = False
-                                # best-effort record attempt (endpoint may be gone)
-                                if pid:
-                                    try:
-                                        api_post("/api/puzzle/attempt/" + qe(pid), body="move=" + qe(uci))
-                                    except Exception:
-                                        pass
-                                if correct:
-                                    SND.play("puzzle_ok")
-                                    # play out the whole solution
-                                    for u in solution:
-                                        if game.push_uci(u):
-                                            view.start_anim(name_sq(u[0:2]), name_sq(u[2:4]), game.board[name_sq(u[2:4])])
-                                            view.sync_from_game()
-                                            view.redraw()
-                                            time.sleep(0.25)
-                                    solved = True
-                                    status_screen("Correct!", "R:%d" % rating, 2.0)
-                                    break
-                                else:
-                                    SND.play("puzzle_bad")
-                                    status_screen("Wrong", "try again", 1.2)
-                            else:
-                                SND.play("error")
-                        elif mine:
-                            view.deselect()
-                            view.select(s)
-                            SND.play("select")
-                        else:
-                            view.deselect()
-                elif INP.down("J"):
-                    view.deselect()
-                elif INP.down("K"):
-                    sel = menu_select("Puzzle", ["Next puzzle", "Info", "Quit"])
-                    if sel == 0:
-                        break
-                    elif sel == 1:
-                        info_screen("Puzzle %s" % pid[:6], ["rating %s" % rating] + themes.split(",")[:8])
-                    else:
-                        return
-                view.set_panel(top="puzzle", topclk=str(rating)[-5:],
-                               botclk="", bot=("OK" if solved else "..."),
-                               move=(game.moves[-1] if game.moves else ""),
-                               m=themes[:5], extra=pid[:5])
-                view.redraw()
-                INP.clear_edges()
-                time.sleep(0.01)
-        except Back:
-            return
-        finally:
-            view.kill()
-        if solved or mode == "daily":
-            # daily: one per day; next: loop for another
-            if mode == "daily":
-                return
-
-# ------------------------------------------------------------------ TV ------
-TV_CHANNELS = ("bullet", "blitz", "rapid", "classical", "best", "bot",
-               "racingKings", "threeCheck", "computer")
-
+	T='Puzzle';K=mode
+	while _B:
+		try:F,B=load_puzzle(K)
+		except ApiError as U:SND.play(_O);status_screen('Puzzle error',str(U.code),2.5);return
+		G=F.get(_J,'');E=F.get('solution',[]);H=F.get(_AD,0);L=','.join((F.get('themes')or[])[:3]);A=BoardView(B,_C if B.active==_C else _E);A.sync_from_game();A.mark_all();M=_D;status_screen(T,'R:%d %s\nI solve  K skip'%(H,L[:12]),2.)
+		try:
+			while _B:
+				INP.update();check_back()
+				if INP.rep(_Y):A.move_cursor(0,-1)
+				elif INP.rep(_Z):A.move_cursor(0,1)
+				elif INP.rep('A'):A.move_cursor(-1,0)
+				elif INP.rep('D'):A.move_cursor(1,0)
+				elif INP.down(_P):
+					C=A.cursor;N=B.board[C];R=N and(N.isupper()and B.active==_C or N.islower()and B.active==_E)
+					if A.sel<0:
+						if R:A.select(C);SND.play(_M)
+					elif C==A.sel:A.deselect()
+					elif C in A.dots:
+						I=_A;O=''
+						for D in B.legal():
+							if D[0]==A.sel and D[1]==C:
+								if D[2]:
+									O=promo_dialog(B.active)
+									if O is _A:break
+									if D[2]==O:I=D
+								else:I=D
+						if I is not _A:
+							P=uci_of(I);A.deselect();Q=bool(E)and P==E[0]
+							if not Q and E and len(P)==len(E[0]):Q=_D
+							if G:
+								try:api_post('/api/puzzle/attempt/'+qe(G),body='move='+qe(P))
+								except Exception:0
+							if Q:
+								SND.play(_AS)
+								for J in E:
+									if B.push_uci(J):A.start_anim(name_sq(J[0:2]),name_sq(J[2:4]),B.board[name_sq(J[2:4])]);A.sync_from_game();A.redraw();time.sleep(.25)
+								M=_B;status_screen('Correct!','R:%d'%H,2.);break
+							else:SND.play(_AT);status_screen('Wrong','try again',1.2)
+						else:SND.play(_O)
+					elif R:A.deselect();A.select(C);SND.play(_M)
+					else:A.deselect()
+				elif INP.down(_I):A.deselect()
+				elif INP.down(_F):
+					S=menu_select(T,[_AZ,'Info','Quit'])
+					if S==0:break
+					elif S==1:info_screen('Puzzle %s'%G[:6],['rating %s'%H]+L.split(',')[:8])
+					else:return
+				A.set_panel(top=_AJ,topclk=str(H)[-5:],botclk='',bot='OK'if M else'...',move=B.moves[-1]if B.moves else'',m=L[:5],extra=G[:5]);A.redraw();INP.clear_edges();time.sleep(.01)
+		except Back:return
+		finally:A.kill()
+		if M or K==_y:
+			if K==_y:return
+TV_CHANNELS='bullet','blitz','rapid',_Aa,'best','bot','racingKings','threeCheck','computer'
 def tv_screen():
-    try:
-        chans = api_get("/api/tv/channels")
-    except ApiError as e:
-        status_screen("TV error", str(e.code), 2.5)
-        return
-    names = [k for k in TV_CHANNELS if k in chans] or list(chans.keys())[:8]
-    sel = menu_select("Watch TV", names)
-    if sel is None:
-        return
-    chan = names[sel]
-    tv_game(chan, chans[chan].get("gameId"))
-
-def tv_game(chan, game_id):
-    if not game_id:
-        return
-    lg = LiveGame.__new__(LiveGame)
-    lg.id = game_id
-    lg.stream = Stream("/api/stream/game/" + game_id)
-    lg.game = None
-    lg.my_color = "w"
-    lg.names = {"w": "?", "b": "?"}
-    lg.ratings = {"w": 0, "b": 0}
-    lg.wtime = 0
-    lg.btime = 0
-    lg.winc = 0
-    lg.binc = 0
-    lg.recv_t = time.monotonic()
-    lg.status = "started"
-    lg.winner = None
-    lg.offers = {"w": False, "b": False}
-    lg.takes = {"w": False, "b": False}
-    lg.gone = False
-    lg.view = None
-    lg.result_shown = False
-    lg.panel_msg = ""
-    lg.panel_msg_t = 0
-    lg.last_sec = -1
-    lg.result_text = ""
-    try:
-        ev = wait_event(lg.stream, ("gameFull",), timeout=20)
-        if ev is None:
-            return
-        lg.handle(ev)
-        view = BoardView(lg.game, "w")
-        lg.view = view
-        view.sync_from_game()
-        view.mark_all()
-        end_t = 0
-        while True:
-            for ev in lg.stream.poll():
-                lg.handle(ev)
-                view.sync_from_game()
-                if lg.status != "started" and not end_t:
-                    end_t = time.monotonic()
-            INP.update()
-            check_back()
-            if INP.down("K"):
-                sel = menu_select("TV %s" % chan[:8], ["Reload channel", "Flip board", "Close"])
-                if sel == 0:
-                    try:
-                        chans = api_get("/api/tv/channels")
-                        gid = chans.get(chan, {}).get("gameId")
-                        if gid and gid != lg.id:
-                            lg.stream.close()
-                            lg.id = gid
-                            lg.stream = Stream("/api/stream/game/" + gid)
-                            lg.game = None
-                            ev = wait_event(lg.stream, ("gameFull",), timeout=20)
-                            if ev:
-                                lg.handle(ev)
-                                view.game = lg.game
-                                view.orient = "w"
-                                view.sync_from_game()
-                                view.mark_all()
-                    except Exception as e:
-                        print("tv reload:", e)
-                elif sel == 1:
-                    view.flip()
-                else:
-                    return
-            if end_t and time.monotonic() - end_t > 8:
-                # game over: switch to whatever is on the channel now
-                end_t = 0
-                try:
-                    chans = api_get("/api/tv/channels")
-                    gid = chans.get(chan, {}).get("gameId")
-                    if gid and gid != lg.id:
-                        lg.stream.close()
-                        lg.id = gid
-                        lg.stream = Stream("/api/stream/game/" + gid)
-                        lg.game = None
-                        lg.status = "started"
-                        ev = wait_event(lg.stream, ("gameFull",), timeout=20)
-                        if ev:
-                            lg.handle(ev)
-                            view.game = lg.game
-                            view.sync_from_game()
-                            view.mark_all()
-                except Exception as e:
-                    print("tv next:", e)
-            now = time.monotonic()
-            if int(now * 10) != lg.last_sec:
-                lg.last_sec = int(now * 10)
-                view.set_panel(top=lg.names["b"], topclk=fmt_clock(lg.clock("b")),
-                               botclk=fmt_clock(lg.clock("w")), bot=lg.names["w"],
-                               move=(lg.game.moves[-1] if lg.game and lg.game.moves else ""),
-                               m=chan[:5], extra=lg.status[:5] if lg.status != "started" else "")
-            view.redraw()
-            INP.clear_edges()
-            time.sleep(0.02)
-    finally:
-        lg.stream.close()
-        if lg.view:
-            lg.view.kill()
-
-# ------------------------------------------------------------ My games ------
+	try:A=api_get(_AK)
+	except ApiError as E:status_screen('TV error',str(E.code),2.5);return
+	B=[B for B in TV_CHANNELS if B in A]or list(A.keys())[:8];C=menu_select('Watch TV',B)
+	if C is _A:return
+	D=B[C];tv_game(D,A[D].get(_x))
+def tv_game(chan,game_id):
+	J='/api/stream/game/';G=game_id;F=chan
+	if not G:return
+	A=LiveGame.__new__(LiveGame);A.id=G;A.stream=Stream(J+G);A.game=_A;A.my_color=_C;A.names={_C:_H,_E:_H};A.ratings={_C:0,_E:0};A.wtime=0;A.btime=0;A.winc=0;A.binc=0;A.recv_t=time.monotonic();A.status=_K;A.winner=_A;A.offers={_C:_D,_E:_D};A.takes={_C:_D,_E:_D};A.gone=_D;A.view=_A;A.result_shown=_D;A.panel_msg='';A.panel_msg_t=0;A.last_sec=-1;A.result_text=''
+	try:
+		C=wait_event(A.stream,(_n,),timeout=20)
+		if C is _A:return
+		A.handle(C);B=BoardView(A.game,_C);A.view=B;B.sync_from_game();B.mark_all();E=0
+		while _B:
+			for C in A.stream.poll():
+				A.handle(C);B.sync_from_game()
+				if A.status!=_K and not E:E=time.monotonic()
+			INP.update();check_back()
+			if INP.down(_F):
+				K=menu_select('TV %s'%F[:8],['Reload channel',_AG,_AI])
+				if K==0:
+					try:
+						H=api_get(_AK);D=H.get(F,{}).get(_x)
+						if D and D!=A.id:
+							A.stream.close();A.id=D;A.stream=Stream(J+D);A.game=_A;C=wait_event(A.stream,(_n,),timeout=20)
+							if C:A.handle(C);B.game=A.game;B.orient=_C;B.sync_from_game();B.mark_all()
+					except Exception as I:print('tv reload:',I)
+				elif K==1:B.flip()
+				else:return
+			if E and time.monotonic()-E>8:
+				E=0
+				try:
+					H=api_get(_AK);D=H.get(F,{}).get(_x)
+					if D and D!=A.id:
+						A.stream.close();A.id=D;A.stream=Stream(J+D);A.game=_A;A.status=_K;C=wait_event(A.stream,(_n,),timeout=20)
+						if C:A.handle(C);B.game=A.game;B.sync_from_game();B.mark_all()
+				except Exception as I:print('tv next:',I)
+			L=time.monotonic()
+			if int(L*10)!=A.last_sec:A.last_sec=int(L*10);B.set_panel(top=A.names[_E],topclk=fmt_clock(A.clock(_E)),botclk=fmt_clock(A.clock(_C)),bot=A.names[_C],move=A.game.moves[-1]if A.game and A.game.moves else'',m=F[:5],extra=A.status[:5]if A.status!=_K else'')
+			B.redraw();INP.clear_edges();time.sleep(.02)
+	finally:
+		A.stream.close()
+		if A.view:A.view.kill()
 def my_games_screen():
-    try:
-        games = api_ndjson_list("/api/games/user/%s?max=30&moves=true&opening=true" % qe(MY_NAME))
-    except ApiError as e:
-        status_screen("Games error", str(e.code), 2.5)
-        return
-    if not games:
-        status_screen("My games", "none found", 2)
-        return
-    items = []
-    for g in games:
-        w = (g.get("players", {}).get("white", {}) or {})
-        b = (g.get("players", {}).get("black", {}) or {})
-        wn = ((w.get("user") or {}).get("name") or "?")[:8]
-        bn = ((b.get("user") or {}).get("name") or "?")[:8]
-        win = g.get("winner")
-        res = {"white": "1-0", "black": "0-1", None: "1/2"}.get(win, "*")
-        eco = (g.get("opening") or {}).get("eco", "")
-        items.append("%s-%s %s %s" % (wn, bn, res, eco))
-    sel = menu_select("My games", items, footer="I replay  J back")
-    if sel is None:
-        return
-    replay_screen(games[sel])
-
+	try:B=api_ndjson_list('/api/games/user/%s?max=30&moves=true&opening=true'%qe(MY_NAME))
+	except ApiError as E:status_screen('Games error',str(E.code),2.5);return
+	if not B:status_screen(_AL,'none found',2);return
+	C=[]
+	for A in B:F=A.get(_z,{}).get(_Q,{})or{};G=A.get(_z,{}).get(_V,{})or{};H=((F.get(_A0)or{}).get(_S)or _H)[:8];I=((G.get(_A0)or{}).get(_S)or _H)[:8];J=A.get(_AF);K={_Q:'1-0',_V:'0-1',_A:'1/2'}.get(J,'*');L=(A.get(_AM)or{}).get('eco','');C.append('%s-%s %s %s'%(H,I,K,L))
+	D=menu_select(_AL,C,footer='I replay  J back')
+	if D is _A:return
+	replay_screen(B[D])
 def replay_screen(g):
-    fen = g.get("initialFen") or STARTPOS
-    mv = g.get("moves", "")
-    moves = mv.split() if isinstance(mv, str) else list(mv)
-    w = (g.get("players", {}).get("white", {}) or {})
-    b = (g.get("players", {}).get("black", {}) or {})
-    wn = ((w.get("user") or {}).get("name") or "White")
-    bn = ((b.get("user") or {}).get("name") or "Black")
-    my_white = wn.lower() == MY_NAME.lower()
-    game = ChessGame(fen)
-    view = BoardView(game, "w" if my_white else "b")
-    view.mark_all()
-    idx = 0
-    status = g.get("status", "")
-    try:
-        while True:
-            INP.update()
-            check_back()
-            if INP.rep("W"):
-                view.move_cursor(0, -1)
-            elif INP.rep("S"):
-                view.move_cursor(0, 1)
-            elif INP.rep("A"):
-                view.move_cursor(-1, 0)
-            elif INP.rep("D"):
-                view.move_cursor(1, 0)
-            elif INP.down("I"):
-                if idx < len(moves):
-                    u = moves[idx]
-                    if game.push_uci(u):
-                        idx += 1
-                        view.start_anim(name_sq(u[0:2]), name_sq(u[2:4]), game.board[name_sq(u[2:4])])
-                        SND.play("move")
-                        view.sync_from_game()
-            elif INP.down("J"):
-                if idx > 0:
-                    idx -= 1
-                    game.rebuild(moves[:idx])
-                    view.sync_from_game()
-                    view.mark_all()
-                    SND.play("back")
-            elif INP.down("K"):
-                entries = [("Opening", lambda: explorer_screen(moves[:idx])),
-                           ("Eval", lambda: eval_screen(game.fen())),
-                           ("Flip board", view.flip),
-                           ("Close", None)]
-                sel = menu_select("Replay", [e[0] for e in entries])
-                if sel is None:
-                    continue
-                if entries[sel][1] is None:
-                    return
-                try:
-                    entries[sel][1]()
-                except Back:
-                    return
-                except ApiError as e:
-                    status_screen("API %s" % e.code, e.body[:60], 2)
-            view.set_panel(top=bn[:5], topclk="%d/%d" % (idx, len(moves)),
-                           botclk="", bot=wn[:5],
-                           move=(moves[idx - 1] if idx else ""),
-                           m=status[:5], extra=(g.get("speed") or "")[:5])
-            view.redraw()
-            INP.clear_edges()
-            time.sleep(0.01)
-    except Back:
-        return
-    finally:
-        view.kill()
-
-# ------------------------------------------------------- Profile/search -----
+	K=g.get(_AY)or STARTPOS;F=g.get(_e,'');C=F.split()if isinstance(F,str)else list(F);L=g.get(_z,{}).get(_Q,{})or{};M=g.get(_z,{}).get(_V,{})or{};I=(L.get(_A0)or{}).get(_S)or'White';N=(M.get(_A0)or{}).get(_S)or'Black';O=I.lower()==MY_NAME.lower();D=ChessGame(K);A=BoardView(D,_C if O else _E);A.mark_all();B=0;P=g.get(_AE,'')
+	try:
+		while _B:
+			INP.update();check_back()
+			if INP.rep(_Y):A.move_cursor(0,-1)
+			elif INP.rep(_Z):A.move_cursor(0,1)
+			elif INP.rep('A'):A.move_cursor(-1,0)
+			elif INP.rep('D'):A.move_cursor(1,0)
+			elif INP.down(_P):
+				if B<len(C):
+					E=C[B]
+					if D.push_uci(E):B+=1;A.start_anim(name_sq(E[0:2]),name_sq(E[2:4]),D.board[name_sq(E[2:4])]);SND.play(_G);A.sync_from_game()
+			elif INP.down(_I):
+				if B>0:B-=1;D.rebuild(C[:B]);A.sync_from_game();A.mark_all();SND.play(_N)
+			elif INP.down(_F):
+				G=[(_AH,lambda:explorer_screen(C[:B])),('Eval',lambda:eval_screen(D.fen())),(_AG,A.flip),(_AI,_A)];H=menu_select('Replay',[A[0]for A in G])
+				if H is _A:continue
+				if G[H][1]is _A:return
+				try:G[H][1]()
+				except Back:return
+				except ApiError as J:status_screen(_A9%J.code,J.body[:60],2)
+			A.set_panel(top=N[:5],topclk='%d/%d'%(B,len(C)),botclk='',bot=I[:5],move=C[B-1]if B else'',m=P[:5],extra=(g.get('speed')or'')[:5]);A.redraw();INP.clear_edges();time.sleep(.01)
+	except Back:return
+	finally:A.kill()
 def perf_lines(me):
-    lines = []
-    title = me.get("title")
-    name = me.get("username", "?")
-    lines.append(("%s%s" % ((title + " ") if title else "", name))[:26])
-    perfs = me.get("perfs", {})
-    for k in ("bullet", "blitz", "rapid", "classical", "puzzle", "correspondence"):
-        p = perfs.get(k)
-        if p:
-            lines.append("%-12s %s" % (k, p.get("rating", "?")))
-    cnt = me.get("count", {})
-    if cnt:
-        lines.append("W%s D%s L%s" % (cnt.get("win", 0), cnt.get("draw", 0), cnt.get("loss", 0)))
-    pt = me.get("playTime", {})
-    if pt:
-        lines.append("time %dh" % (pt.get("total", 0) // 3600))
-    return lines
-
+	A=me;B=[];D=A.get('title');H=A.get(_m,_H);B.append(('%s%s'%(D+_a if D else'',H))[:26]);I=A.get('perfs',{})
+	for E in('bullet','blitz','rapid',_Aa,_AJ,'correspondence'):
+		F=I.get(E)
+		if F:B.append('%-12s %s'%(E,F.get(_AD,_H)))
+	C=A.get('count',{})
+	if C:B.append('W%s D%s L%s'%(C.get(_q,0),C.get(_s,0),C.get('loss',0)))
+	G=A.get('playTime',{})
+	if G:B.append('time %dh'%(G.get('total',0)//3600))
+	return B
 def profile_screen():
-    try:
-        me = api_get("/api/account/me")
-    except ApiError as e:
-        status_screen("Profile error", str(e.code), 2.5)
-        return
-    global MY_NAME, MY_ID
-    MY_NAME = me.get("username", MY_NAME)
-    MY_ID = str(me.get("id", "")).lower()
-    info_screen("Profile", perf_lines(me))
-
+	try:A=api_get(_Ab)
+	except ApiError as B:status_screen('Profile error',str(B.code),2.5);return
+	global MY_NAME,MY_ID;MY_NAME=A.get(_m,MY_NAME);MY_ID=str(A.get(_J,'')).lower();info_screen('Profile',perf_lines(A))
 def search_screen():
-    term = text_entry("Search player:", charset=CHARSET[:62], maxlen=16)
-    if not term or len(term) < 3:
-        return
-    try:
-        res = api_get("/api/player/autocomplete?term=" + qe(term))
-    except ApiError as e:
-        status_screen("Search error", str(e.code), 2.5)
-        return
-    names = []
-    if isinstance(res, dict):
-        res = res.get("result") or res.get("results") or []
-    for it in res:
-        if isinstance(it, dict):
-            names.append(it.get("name") or it.get("id"))
-        else:
-            names.append(it)
-    names = [n for n in names if n][:12]
-    if not names:
-        status_screen("Search", "no results", 2)
-        return
-    sel = menu_select("Players", names)
-    if sel is None:
-        return
-    name = names[sel]
-    try:
-        u = api_get("/api/user/" + qe(name))
-    except ApiError as e:
-        status_screen("User error", str(e.code), 2.5)
-        return
-    lines = perf_lines(u)
-    if u.get("disabled"):
-        lines.append("(disabled)")
-    info_screen(name[:13], lines)
-
-# ------------------------------------------------------------- Openings -----
+	D=text_entry('Search player:',charset=CHARSET[:62],maxlen=16)
+	if not D or len(D)<3:return
+	try:B=api_get('/api/player/autocomplete?term='+qe(D))
+	except ApiError as E:status_screen('Search error',str(E.code),2.5);return
+	A=[]
+	if isinstance(B,dict):B=B.get('result')or B.get('results')or[]
+	for C in B:
+		if isinstance(C,dict):A.append(C.get(_S)or C.get(_J))
+		else:A.append(C)
+	A=[A for A in A if A][:12]
+	if not A:status_screen('Search','no results',2);return
+	F=menu_select('Players',A)
+	if F is _A:return
+	G=A[F]
+	try:H=api_get('/api/user/'+qe(G))
+	except ApiError as E:status_screen('User error',str(E.code),2.5);return
+	I=perf_lines(H)
+	if H.get('disabled'):I.append('(disabled)')
+	info_screen(G[:13],I)
 def openings_screen():
-    txt = text_entry("Moves (uci):", charset=CHARSET[:62], maxlen=30, initial="")
-    if not txt:
-        return
-    toks = txt.split()
-    game = ChessGame(STARTPOS)
-    ok = []
-    for t in toks:
-        if game.push_uci(t.lower()):
-            ok.append(t.lower())
-        else:
-            break
-    if not ok:
-        SND.play("error")
-        status_screen("Openings", "illegal move", 2)
-        return
-    explorer_screen(ok)
-
+	B=text_entry('Moves (uci):',charset=CHARSET[:62],maxlen=30,initial='')
+	if not B:return
+	D=B.split();E=ChessGame(STARTPOS);A=[]
+	for C in D:
+		if E.push_uci(C.lower()):A.append(C.lower())
+		else:break
+	if not A:SND.play(_O);status_screen('Openings','illegal move',2);return
+	explorer_screen(A)
 def explorer_screen(moves):
-    if not moves:
-        return
-    play = ",".join(moves)
-    lines = ["moves: " + " ".join(moves)[-26:]]
-    try:
-        res = api_get("/api/masters?play=%s&moves=8" % qe(play))
-        op = res.get("opening") or {}
-        if op:
-            lines.append("%s %s" % (op.get("eco", ""), (op.get("name") or "")[:20]))
-        tot = res.get("white", 0) + res.get("draws", 0) + res.get("black", 0)
-        lines.append("games %d" % tot)
-        lines.append("W%s D%s B%s" % (res.get("white", 0), res.get("draws", 0), res.get("black", 0)))
-        for m in (res.get("moves") or [])[:8]:
-            n = m.get("white", 0) + m.get("draws", 0) + m.get("black", 0)
-            pct = (100 * m.get("white", 0) // n) if n else 0
-            lines.append("%s %s%% w%d" % (m.get("san", m.get("uci", "?")), pct, n))
-    except ApiError as e:
-        lines.append("masters err %s" % e.code)
-    try:
-        res = api_get("/api/lichess?play=%s&moves=8" % qe(play))
-        op = res.get("opening") or {}
-        if op:
-            lines.append("L:" + (op.get("name") or "")[:22])
-        for m in (res.get("moves") or [])[:6]:
-            n = m.get("white", 0) + m.get("draws", 0) + m.get("black", 0)
-            pct = (100 * m.get("white", 0) // n) if n else 0
-            lines.append("~%s %s%%" % (m.get("san", m.get("uci", "?")), pct))
-    except ApiError:
-        pass
-    info_screen("Opening", lines)
-
+	K='uci';J='san';G=moves;F='draws'
+	if not G:return
+	I=','.join(G);C=['moves: '+_a.join(G)[-26:]]
+	try:
+		B=api_get('/api/masters?play=%s&moves=8'%qe(I));D=B.get(_AM)or{}
+		if D:C.append(_AC%(D.get('eco',''),(D.get(_S)or'')[:20]))
+		L=B.get(_Q,0)+B.get(F,0)+B.get(_V,0);C.append('games %d'%L);C.append('W%s D%s B%s'%(B.get(_Q,0),B.get(F,0),B.get(_V,0)))
+		for A in(B.get(_e)or[])[:8]:E=A.get(_Q,0)+A.get(F,0)+A.get(_V,0);H=100*A.get(_Q,0)//E if E else 0;C.append('%s %s%% w%d'%(A.get(J,A.get(K,_H)),H,E))
+	except ApiError as M:C.append('masters err %s'%M.code)
+	try:
+		B=api_get('/api/lichess?play=%s&moves=8'%qe(I));D=B.get(_AM)or{}
+		if D:C.append('L:'+(D.get(_S)or'')[:22])
+		for A in(B.get(_e)or[])[:6]:E=A.get(_Q,0)+A.get(F,0)+A.get(_V,0);H=100*A.get(_Q,0)//E if E else 0;C.append('~%s %s%%'%(A.get(J,A.get(K,_H)),H))
+	except ApiError:0
+	info_screen(_AH,C)
 def eval_screen(fen):
-    try:
-        res = api_get("/api/cloud-eval?fen=%s&multiPv=3" % qe(fen))
-    except ApiError as e:
-        status_screen("Eval", "not cached" if e.code == 404 else "err %s" % e.code, 2)
-        return
-    lines = []
-    for pv in (res.get("pvs") or [])[:3]:
-        if pv.get("mate") is not None:
-            v = "mate %s" % pv["mate"]
-        else:
-            v = "%+.2f" % (pv.get("cp", 0) / 100.0)
-        mv = (pv.get("moves") or "").split()
-        san = ""
-        if mv:
-            g = ChessGame(fen)
-            m = parse_uci(g.st, mv[0])
-            if m:
-                san = san_of(g.st, m)
-        lines.append("%s %s" % (v, san))
-    info_screen("Cloud eval", lines or ["no eval"])
-
-# ------------------------------------------------------------------ main ----
-MAIN_MENU = ["Play", "Puzzles", "Watch TV", "My games", "Profile",
-             "Player search", "Openings", "WiFi setup", "Quit"]
-
+	try:I=api_get('/api/cloud-eval?fen=%s&multiPv=3'%qe(fen))
+	except ApiError as B:status_screen('Eval','not cached'if B.code==404 else'err %s'%B.code,2);return
+	C=[]
+	for A in(I.get('pvs')or[])[:3]:
+		if A.get(_t)is not _A:D='mate %s'%A[_t]
+		else:D='%+.2f'%(A.get('cp',0)/1e2)
+		E=(A.get(_e)or'').split();F=''
+		if E:
+			G=ChessGame(fen);H=parse_uci(G.st,E[0])
+			if H:F=san_of(G.st,H)
+		C.append(_AC%(D,F))
+	info_screen('Cloud eval',C or['no eval'])
+MAIN_MENU=['Play','Puzzles','Watch TV',_AL,'Profile','Player search','Openings','WiFi setup','Quit']
 def main():
-    global SND, INP, POOL, SSLCTX
-    init_display()
-    SND = Sound()
-    INP = Input()
-    splash()
-    wifi_setup_and_connect()
-    POOL = socketpool.SocketPool(wifi.radio)
-    SSLCTX = ssl.create_default_context()
-    global MY_NAME, MY_ID
-    try:
-        me = api_get("/api/account/me")
-        MY_NAME = me.get("username", "me")
-        MY_ID = str(me.get("id", "")).lower()
-    except Exception as e:
-        print("account/me failed:", e)
-        status_screen("Check token!", "read-only mode", 3)
-    while True:
-        try:
-            sel = menu_select("SPRIG LICHESS", MAIN_MENU, footer=MY_NAME[:12] + " W/S I ok")
-        except Back:
-            break
-        if sel is None:
-            continue
-        try:
-            if sel == 0:
-                play_menu()
-            elif sel == 1:
-                puzzle_menu()
-            elif sel == 2:
-                tv_screen()
-            elif sel == 3:
-                my_games_screen()
-            elif sel == 4:
-                profile_screen()
-            elif sel == 5:
-                search_screen()
-            elif sel == 6:
-                openings_screen()
-            elif sel == 7:
-                wifi_setup_and_connect()
-            elif sel == 8:
-                break
-        except Back:
-            pass
-        except ApiError as e:
-            print("api error:", e.code, e.body[:100])
-            SND.play("error")
-            status_screen("API %s" % e.code, e.body[:60], 3)
-        except Exception as e:
-            print("error:", e)
-            SND.play("error")
-            status_screen("Error", str(e)[:60], 3)
-        gc.collect()
-    fill_screen(C_PANEL)
-    t = Txt(40, 56, C_ACCENT, "Bye!")
-    refresh()
-    SND.play("lose")
-    time.sleep(0.8)
-    t.kill()
-
-if __name__ == "__main__":
-    try:
-        main()
-    except Exception as e:
-        print("fatal:", e)
-        try:
-            fill_screen(C_PANEL)
-            t = Txt(2, 50, C_RED, "Fatal error")
-            t2 = Txt(2, 64, C_TEXT, str(e)[:26])
-            refresh()
-        except Exception:
-            pass
-        time.sleep(3)
+	global SND,INP,POOL,SSLCTX;gc.collect();init_display();SND=Sound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();POOL=socketpool.SocketPool(wifi.radio);SSLCTX=ssl.create_default_context();global MY_NAME,MY_ID
+	try:C=api_get(_Ab);MY_NAME=C.get(_m,'me');MY_ID=str(C.get(_J,'')).lower()
+	except Exception as B:print('account/me failed:',B);status_screen('Check token!','read-only mode',3)
+	while _B:
+		try:A=menu_select('SPRIG LICHESS',MAIN_MENU,footer=MY_NAME[:12]+' W/S I ok')
+		except Back:break
+		if A is _A:continue
+		try:
+			if A==0:play_menu()
+			elif A==1:puzzle_menu()
+			elif A==2:tv_screen()
+			elif A==3:my_games_screen()
+			elif A==4:profile_screen()
+			elif A==5:search_screen()
+			elif A==6:openings_screen()
+			elif A==7:wifi_setup_and_connect()
+			elif A==8:break
+		except Back:0
+		except ApiError as B:print('api error:',B.code,B.body[:100]);SND.play(_O);status_screen(_A9%B.code,B.body[:60],3)
+		except Exception as B:print('error:',B);SND.play(_O);status_screen('Error',str(B)[:60],3)
+		gc.collect()
+	fill_screen(C_PANEL);D=Txt(40,56,C_ACCENT,'Bye!');refresh();SND.play(_r);time.sleep(.8);D.kill()
+if __name__=='__main__':
+	try:main()
+	except Exception as e:
+		print('fatal:',e)
+		try:fill_screen(C_PANEL);t=Txt(2,50,C_RED,'Fatal error');t2=Txt(2,64,C_TEXT,str(e)[:26]);refresh()
+		except Exception:0
+		time.sleep(3)
