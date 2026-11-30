@@ -4,7 +4,7 @@ A single-file, standalone CircuitPython program that turns a [Hack Club Sprig](h
 (Raspberry Pi Pico W, RP2040 + CYW43439) into a Lichess terminal: play live games, solve puzzles,
 watch TV, replay your games, look up openings and cloud evals — all on the 160x128 display.
 
-Everything lives in **`main.py`**. No launcher, no `apps/` package, no SD card.
+Everything lives in **`code.py`**. No launcher, no `apps/` package, no SD card.
 
 ## Hardware
 
@@ -53,19 +53,19 @@ adafruit_bus_device.mpy    (dependency, harmless if unused)
 ### 3. Copy the program and set your token
 
 ```cmd
-copy main.py E:\            (or /Volumes/CIRCUITPY/main.py on macOS/Linux)
+copy code.py E:\            (or /Volumes/CIRCUITPY/code.py on macOS/Linux)
 ```
 
-Open `main.py` in an editor and paste your **Lichess Personal Access Token** into the plain
+Open `code.py` in an editor and paste your **Lichess Personal Access Token** into the plain
 `TOKEN = '...'` line near the top of the file:
 
 ```python
 TOKEN = 'lip_...'   # create at https://lichess.org/account/oauth/token (scope: board:play)
 ```
 
-> `main.py` is *packed* (the program is zlib+a85-compressed in the `P = '...'` string) so that the
+> `code.py` is *packed* (the program is zlib+a85-compressed in the `CHUNKS = [...]` list) so that the
 > RP2040's 264 KB RAM survives both `%Run` from the web editor and USB boot. To edit the actual
-> program, use the unpack/repack one-liners in the header comment of `main.py` — do not edit `P`
+> program, use the unpack/repack one-liners in the header comment of `code.py` — do not edit `P`
 > directly. The `zlib` module is included in standard Pico W CircuitPython builds.
 
 `board:play` is required to play games; read-only features (puzzles, TV, profile, …) work with any token.
@@ -115,10 +115,10 @@ castling, en passant, promotion), UCI and SAN. Verified against standard perft s
 
 ## Troubleshooting
 
-- **`MemoryError`** → the RP2040 has only 264 KB RAM. `main.py` is therefore packed: a ~29 KB loader
+- **`MemoryError`** → the RP2040 has only 264 KB RAM. `code.py` is therefore packed: a ~29 KB loader
   file whose `CHUNKS = [...]` holds the program as small zlib+a85 chunks; each chunk (~9 KB) is
   decompressed and `exec`'d one at a time, so no single big allocation is ever needed. Requires the
-  `zlib` module (standard in Pico W builds). If it *still* fails, copy `main.py` onto the
+  `zlib` module (standard in Pico W builds). If it *still* fails, copy `code.py` onto the
   `CIRCUITPY` drive over USB and reset the board instead of `%Run` (the web editor's paste buffer
   duplicates the file in RAM). Runtime footprint is kept small via a 5bpp bitmap + 32-color palette
   (10 KB) and byte-packed sprites. To check free RAM on the device: `import gc; print(gc.mem_free())`.
