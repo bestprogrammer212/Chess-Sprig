@@ -56,11 +56,17 @@ adafruit_bus_device.mpy    (dependency, harmless if unused)
 copy main.py E:\            (or /Volumes/CIRCUITPY/main.py on macOS/Linux)
 ```
 
-Open `main.py` in an editor and paste your **Lichess Personal Access Token** into the constant at the top:
+Open `main.py` in an editor and paste your **Lichess Personal Access Token** into the plain
+`TOKEN = '...'` line near the top of the file:
 
 ```python
-TOKEN = "lip_..."   # create at https://lichess.org/account/oauth/token (scope: board:play)
+TOKEN = 'lip_...'   # create at https://lichess.org/account/oauth/token (scope: board:play)
 ```
+
+> `main.py` is *packed* (the program is zlib+a85-compressed in the `P = '...'` string) so that the
+> RP2040's 264 KB RAM survives both `%Run` from the web editor and USB boot. To edit the actual
+> program, use the unpack/repack one-liners in the header comment of `main.py` — do not edit `P`
+> directly. The `zlib` module is included in standard Pico W CircuitPython builds.
 
 `board:play` is required to play games; read-only features (puzzles, TV, profile, …) work with any token.
 The token is never printed or logged.
@@ -109,12 +115,12 @@ castling, en passant, promotion), UCI and SAN. Verified against standard perft s
 
 ## Troubleshooting
 
-- **`MemoryError` right after `%Run -c $EDITOR_CONTENT`** → expected for a file this size: the RP2040
-  has only 264 KB RAM and the web editor's paste buffer + source + bytecode don't all fit at once.
-  **Do not run this via `%Run`.** Copy `main.py` onto the `CIRCUITPY` drive over USB and reset the
-  board — then the source is read from flash and only the bytecode (~40 KB) stays in RAM.
-  The shipped `main.py` is minified (~54 KB) and uses a 5bpp bitmap + 32-color palette (10 KB) to keep
-  the runtime footprint small enough for the TLS handshake and streams.
+- **`MemoryError`** → the RP2040 has only 264 KB RAM. `main.py` is therefore packed
+  (25 KB file; the ~53 KB program is decompressed only for a moment during startup, then freed).
+  If you still get `MemoryError`: copy `main.py` onto the `CIRCUITPY` drive over USB and reset the
+  board instead of using `%Run` (the web editor's paste buffer duplicates the file in RAM), and make
+  sure the firmware is a standard Pico W build with the `zlib` module. Runtime footprint is kept
+  small via a 5bpp bitmap + 32-color palette (10 KB) and byte-packed sprites.
 - **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
 - **WiFi fails** → press **K** on the failure screen to re-enter credentials.
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program
