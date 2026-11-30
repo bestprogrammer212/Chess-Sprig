@@ -115,12 +115,13 @@ castling, en passant, promotion), UCI and SAN. Verified against standard perft s
 
 ## Troubleshooting
 
-- **`MemoryError`** → the RP2040 has only 264 KB RAM. `main.py` is therefore packed
-  (25 KB file; the ~53 KB program is decompressed only for a moment during startup, then freed).
-  If you still get `MemoryError`: copy `main.py` onto the `CIRCUITPY` drive over USB and reset the
-  board instead of using `%Run` (the web editor's paste buffer duplicates the file in RAM), and make
-  sure the firmware is a standard Pico W build with the `zlib` module. Runtime footprint is kept
-  small via a 5bpp bitmap + 32-color palette (10 KB) and byte-packed sprites.
+- **`MemoryError`** → the RP2040 has only 264 KB RAM. `main.py` is therefore packed: a ~29 KB loader
+  file whose `CHUNKS = [...]` holds the program as small zlib+a85 chunks; each chunk (~9 KB) is
+  decompressed and `exec`'d one at a time, so no single big allocation is ever needed. Requires the
+  `zlib` module (standard in Pico W builds). If it *still* fails, copy `main.py` onto the
+  `CIRCUITPY` drive over USB and reset the board instead of `%Run` (the web editor's paste buffer
+  duplicates the file in RAM). Runtime footprint is kept small via a 5bpp bitmap + 32-color palette
+  (10 KB) and byte-packed sprites. To check free RAM on the device: `import gc; print(gc.mem_free())`.
 - **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
 - **WiFi fails** → press **K** on the failure screen to re-enter credentials.
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program
