@@ -123,10 +123,18 @@ PALETTE_HEX={5:0,1:16316664,2:11579568,3:2302762,4:5921382,6:15658706,7:7771734,
 _ENC={'.':0,'0':C_OUTLINE,'1':C_WFILL,'2':C_WSHADE}
 _WHITE_SPRITES={_T:[_f,'......00........',_AN,_A1,'....012210......',_A1,_AN,_A1,_A2,'...0122210......',_A2,_AO,'..01222210......',_AO,'.0111111110.....','.0000000000.....'],'N':[_f,'..00............',_AP,_AP,'011110..........','012210.....00...','011110....0110..','.0110....011110.','.00.....012210..','........011110..','.......0111110..','....001111110...','..0011111110....','.001222222210...',_X,_j],'B':[_f,_A3,_AQ,_o,'.....012210.....',_o,_AQ,_AR,_p,_A4,_p,_g,_A5,_g,_X,_j],'R':[_f,'.00..00..00..00.',_k,_h,_h,'..01222221110...',_h,_h,_X,'.012222222210...',_X,_X,_h,_h,_X,_j],_W:[_f,'..0...0...0.....','.0110110110110..',_k,_g,_A4,_A2,_g,_A5,'.01111111110....','.01222222210....',_k,'.0122222222210..',_k,_k,_j],_F:[_f,_A3,'......010.......',_A3,'....0001000.....',_o,_o,_AR,_p,_A4,_p,_g,_A5,_g,_X,_j]}
 def _build_sprites():
-	A={}
-	for(B,D)in _WHITE_SPRITES.items():E=''.join((A+'.'*16)[:16]for A in D);C=bytes([_ENC[A]for A in E]);A[B]=C;A[B.lower()]=bytes([A+2 if A in(1,2)else A for A in C])
-	return A
+	B={}
+	for(F,H)in _WHITE_SPRITES.items():
+		C=bytearray(256);A=0
+		for D in H:
+			D=(D+'.'*16)[:16]
+			for I in range(16):C[A]=_ENC[D[I]];A+=1
+		B[F]=bytes(C);G=bytearray(256)
+		for A in range(256):E=C[A];G[A]=E+2 if E in(1,2)else E
+		B[F.lower()]=bytes(G)
+	return B
 SPRITES=_build_sprites()
+del _WHITE_SPRITES,_ENC
 class Sound:
 	def __init__(A):
 		A.ok=_D;A.synth=_A
@@ -210,7 +218,7 @@ def init_display():
 	except Exception:0
 	try:DISP.brightness=1.
 	except Exception:0
-	BMP=displayio.Bitmap(160,128,256);E=displayio.Palette(256)
+	BMP=displayio.Bitmap(160,128,32);E=displayio.Palette(32)
 	for(F,G)in PALETTE_HEX.items():E[F]=G
 	GRP=displayio.Group();GRP.append(BMP);DISP.show(GRP);return DISP
 def refresh():
