@@ -6,6 +6,25 @@
 # then edit main_src.py and repack by replacing the Ps block with:
 #   CHUNKS = [repr(base64.a85encode(zlib.compress(open('main_src.py','rb').read(),9),adobe=False,wrapcol=0,pad=False).decode())]
 TOKEN = 'lip_YOUR_TOKEN_HERE'   # <-- your token here
+# debug: tee all print() output to /boot.log on the flash (readable over USB)
+try:
+    import sys as _sys
+    _logf = open('/boot.log', 'a')
+    _orig_stdout = _sys.stdout
+    class _Tee:
+        def write(self, d):
+            try: _orig_stdout.write(d)
+            except Exception: 0
+            try: _logf.write(d)
+            except Exception: 0
+        def flush(self):
+            try: _orig_stdout.flush()
+            except Exception: 0
+            try: _logf.flush()
+            except Exception: 0
+    _sys.stdout = _Tee()
+except Exception as _e:
+    pass
 import zlib, gc
 def DEC85(s):
     o = bytearray(); a = 0; n = 0
