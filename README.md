@@ -4,7 +4,7 @@ A single-file, standalone CircuitPython program that turns a [Hack Club Sprig](h
 (Raspberry Pi Pico W, RP2040 + CYW43439) into a Lichess terminal: play live games, solve puzzles,
 watch TV, replay your games, look up openings and cloud evals — all on the 160x128 display.
 
-Everything lives in **`code.py`**. No launcher, no `apps/` package, no SD card.
+Everything lives in **`code.py`** (tiny streaming loader) + **`payload.a85`** (the packed program). No launcher, no `apps/` package, no SD card.
 
 ## Hardware
 
@@ -53,7 +53,7 @@ adafruit_bus_device.mpy    (dependency, harmless if unused)
 ### 3. Copy the program and set your token
 
 ```cmd
-copy code.py E:\            (or /Volumes/CIRCUITPY/code.py on macOS/Linux)
+copy code.py and payload.a85 E:\   (or /Volumes/CIRCUITPY/ on macOS/Linux)
 ```
 
 Open `code.py` in an editor and paste your **Lichess Personal Access Token** into the plain
@@ -63,8 +63,9 @@ Open `code.py` in an editor and paste your **Lichess Personal Access Token** int
 TOKEN = 'lip_...'   # create at https://lichess.org/account/oauth/token (scope: board:play)
 ```
 
-> `code.py` is *packed* (the program is zlib+a85-compressed in the `CHUNKS = [...]` list) so that the
-> RP2040's 264 KB RAM survives both `%Run` from the web editor and USB boot. To edit the actual
+> The program is *packed* into `payload.a85` (one zlib+a85 chunk per line) and streamed line by
+> line by the small `code.py` loader, so the payload is never fully in RAM. To edit the
+> program, use the unpack/repack one-liners in the header comment of `code.py` — do not edit `payload.a85` directly.
 > program, use the unpack/repack one-liners in the header comment of `code.py` — do not edit `P`
 > directly. The `zlib` module is included in standard Pico W CircuitPython builds.
 
