@@ -4,10 +4,13 @@
 #
 # The program lives in /payload.a85 (one zlib+a85 chunk per line) and is streamed
 # line by line (decompress -> exec -> free) so we never hold the whole payload in RAM.
-# To edit the program: unpack payload.a85 into main_src.py with:
+# To edit the program (RUN ON YOUR PC with CPython, not on the Sprig - the device
+# has no base64 module):
 #   python3 -c "import zlib,base64;print('\n'.join(zlib.decompress(base64.a85decode(l.strip())).decode() for l in open('payload.a85') if l.strip()))" > main_src.py
-# edit main_src.py, then repack (chunks split at top-level statements, ~3KB raw each)
-# and overwrite payload.a85 with one a85(zlib(chunk)) per line.
+# edit main_src.py, then repack on the PC (chunks split at top-level statements,
+# ~3KB raw each) and overwrite payload.a85 with one a85(zlib(chunk)) per line.
+# On the Sprig itself you can unpack with the built-in DEC85, e.g. in the REPL:
+#   exec(open('/code.py').read().split('try:')[0]); open('/main_src.py','w').write('\n'.join(zlib.decompress(DEC85(l.strip())).decode() for l in open('/payload.a85') if l.strip()))
 TOKEN = 'lip_YOUR_TOKEN_HERE'   # <-- your token here
 # debug: tee all print() output to /boot.log on the flash (readable over USB)
 try:
