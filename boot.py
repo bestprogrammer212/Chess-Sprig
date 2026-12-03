@@ -12,6 +12,10 @@ try:
     import board, busio, digitalio, displayio
     from fourwire import FourWire
     from adafruit_st7735r import ST7735R
+    try:
+        displayio.release_displays()
+    except Exception:
+        pass
     spi = busio.SPI(board.GP18, board.GP19, board.GP16)
     bl = digitalio.DigitalInOut(board.GP17)
     bl.direction = digitalio.Direction.OUTPUT
