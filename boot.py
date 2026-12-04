@@ -3,12 +3,6 @@
 # 2) red display flash proves display + backlight + pins are alive
 print('boot.py ran')
 try:
-    f = open('/boot.log', 'a')
-    f.write('boot.py ran\n')
-    f.close()
-except Exception as e:
-    print('boot.log write failed:', e)
-try:
     import board, busio, digitalio, displayio
     from fourwire import FourWire
     from adafruit_st7735r import ST7735R
@@ -29,14 +23,5 @@ try:
     g.append(displayio.TileGrid(bmp, pixel_shader=pal))
     disp.root_group = g
     bmp.fill(1)
-    f = open('/boot.log', 'a')
-    f.write('display red flash OK\n')
-    f.close()
 except Exception as e:
     print('display init failed:', e)
-    try:
-        f = open('/boot.log', 'a')
-        f.write('display init failed: %r\n' % e)
-        f.close()
-    except Exception:
-        pass
