@@ -25,3 +25,17 @@ try:
     bmp.fill(1)
 except Exception as e:
     print('display init failed:', e)
+# Release boot diagnostics resources so code.py can reuse GP17 and the display bus.
+try:
+    disp.root_group = None
+except Exception:
+    pass
+try:
+    displayio.release_displays()
+except Exception:
+    pass
+for _boot_name in ('bl', 'spi', 'disp', 'bmp', 'pal', 'g'):
+    try:
+        del globals()[_boot_name]
+    except Exception:
+        pass
