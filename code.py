@@ -1,11 +1,17 @@
-# Sprig Lichess Client - loader. The program is streamed from /payload.a85
-# (one zlib+a85 chunk per line: decompress -> exec -> free) so the 264KB RAM
-# of the RP2040 is never filled by the whole source at once.
-# TOKEN = Lichess PAT (https://lichess.org/account/oauth/token, scope board:play):
-TOKEN = 'lip_YOUR_TOKEN_HERE'   # <-- your token here
-# To edit the program ON YOUR PC (CircuitPython has no base64 module):
+# main entry - standalone Lichess client for Hack Club Sprig (RP2040 Pico W).
+# TOKEN below = Lichess PAT (https://lichess.org/account/oauth/token, scope board:play).
+# WiFi is set up on-device on first boot -> /wifi.json. Libs: adafruit_st7735r, adafruit_display_text.
+#
+# The program lives in /payload.a85 (one zlib+a85 chunk per line) and is streamed
+# line by line (decompress -> exec -> free) so we never hold the whole payload in RAM.
+# To edit the program (RUN ON YOUR PC with CPython, not on the Sprig - the device
+# has no base64 module):
 #   python3 -c "import zlib,base64;print('\n'.join(zlib.decompress(base64.a85decode(l.strip())).decode() for l in open('payload.a85') if l.strip()))" > main_src.py
-# edit main_src.py, repack on the PC (~3KB statement-boundary chunks), overwrite payload.a85.
+# edit main_src.py, then repack on the PC (chunks split at top-level statements,
+# ~3KB raw each) and overwrite payload.a85 with one a85(zlib(chunk)) per line.
+# On the Sprig itself you can unpack with the built-in DEC85, e.g. in the REPL:
+#   exec(open('/code.py').read().split('try:')[0]); open('/main_src.py','w').write('\n'.join(zlib.decompress(DEC85(l.strip())).decode() for l in open('/payload.a85') if l.strip()))
+TOKEN = 'lip_YOUR_TOKEN_HERE'   # <-- your token here
 import zlib, gc
 def DEC85(s):
     o = bytearray(); a = 0; n = 0
@@ -22,21 +28,21 @@ def DEC85(s):
         o += bytes((a >> 24 & 255, a >> 16 & 255, a >> 8 & 255, a & 255))[:n - 1]
     return bytes(o)
 try:
-    f = open('/payload.a85', 'r')
-    for line in f:
-        line = line.strip()
-        if not line:
+    _f = open('/payload.a85', 'r')
+    for _line in _f:
+        _line = _line.strip()
+        if not _line:
             continue
-        SRC = zlib.decompress(DEC85(line))
+        SRC = zlib.decompress(DEC85(_line))
         exec(SRC, globals())
         del SRC
         gc.collect()
-    f.close()
+    _f.close()
     print('payload loaded OK')
-except Exception as e:
+except Exception as _e:
     try:
         import traceback
-        try: traceback.print_exception(e)
+        try: traceback.print_exception(_e)
         except TypeError: traceback.print_exc()
     except Exception: pass
-    print('BOOT: payload exec failed:', e)
+    print('BOOT: payload exec failed:', _e)
