@@ -12,25 +12,6 @@
 # On the Sprig itself you can unpack with the built-in DEC85, e.g. in the REPL:
 #   exec(open('/code.py').read().split('try:')[0]); open('/main_src.py','w').write('\n'.join(zlib.decompress(DEC85(l.strip())).decode() for l in open('/payload.a85') if l.strip()))
 TOKEN = 'lip_YOUR_TOKEN_HERE'   # <-- your token here
-# debug: tee all print() output to /boot.log on the flash (readable over USB)
-try:
-    import sys as _sys
-    _logf = open('/boot.log', 'a')
-    _orig_stdout = _sys.stdout
-    class _Tee:
-        def write(self, d):
-            try: _orig_stdout.write(d)
-            except Exception: 0
-            try: _logf.write(d)
-            except Exception: 0
-        def flush(self):
-            try: _orig_stdout.flush()
-            except Exception: 0
-            try: _logf.flush()
-            except Exception: 0
-    _sys.stdout = _Tee()
-except Exception as _e:
-    pass
 import zlib, gc, base64
 def DEC85(s):
     o = bytearray(); a = 0; n = 0
