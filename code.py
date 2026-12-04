@@ -12,7 +12,7 @@
 # On the Sprig itself you can unpack with the built-in DEC85, e.g. in the REPL:
 #   exec(open('/code.py').read().split('try:')[0]); open('/main_src.py','w').write('\n'.join(zlib.decompress(DEC85(l.strip())).decode() for l in open('/payload.a85') if l.strip()))
 TOKEN = 'lip_YOUR_TOKEN_HERE'   # <-- your token here
-import zlib, gc, base64
+import zlib, gc
 def DEC85(s):
     o = bytearray(); a = 0; n = 0
     for ch in s:
