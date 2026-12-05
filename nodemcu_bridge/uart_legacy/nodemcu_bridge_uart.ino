@@ -82,6 +82,7 @@ void loop() {
   if (line.length() == 0) return;
   Serial.println("<< " + line);
 
+  if (line == "PING") { sendLine("PONG"); return; }
   if (line.startsWith("WIFI ")) {
     int sp = line.indexOf(' ', 5);
     String ssid = line.substring(5, sp);
