@@ -50,7 +50,7 @@ static void txLine(const String &s) { txSend((const uint8_t *)s.c_str(), s.lengt
 
 class RxCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *c) override {
-    std::string v = c->getValue();
+    String v = String(c->getValue().c_str());
     rxBuf += v.c_str();
     int nl;
     while ((nl = rxBuf.indexOf('\n')) >= 0) {
