@@ -7,9 +7,9 @@ REM         in this folder (nodemcu_bridge\)
 REM   2) pip install esptool
 REM   3) Connect NodeMCU via USB, find its COM port in Device Manager
 REM   4) Hold BOOT button, run this script, release BOOT at "Connecting..."
-REM   5) Set PORT below to your COM port (e.g. COM3)
+REM   5) The script asks for the COM port interactively
 
-set PORT=COMx
+set /p PORT=COM-Port eingeben (z.B. COM3): $
 set BAUD=921600
 set DIR=%~dp0
 
