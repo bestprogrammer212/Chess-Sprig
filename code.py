@@ -28,16 +28,17 @@ def DEC85(s):
         o += bytes((a >> 24 & 255, a >> 16 & 255, a >> 8 & 255, a & 255))[:n - 1]
     return bytes(o)
 try:
-    _f = open('/payload.a85', 'r')
-    for _line in _f:
-        _line = _line.strip()
-        if not _line:
+    __lf = open('/payload.a85', 'r')   # unique name: payload exec may clobber _f/_line/SRC
+    for __line in __lf:
+        __line = __line.strip()
+        if not __line:
             continue
-        SRC = zlib.decompress(DEC85(_line))
+        SRC = zlib.decompress(DEC85(__line))
         exec(SRC, globals())
         del SRC
         gc.collect()
-    _f.close()
+    try: __lf.close()
+    except Exception: pass
     print('payload loaded OK')
 except Exception as _e:
     try:
