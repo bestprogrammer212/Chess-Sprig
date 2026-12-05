@@ -9,7 +9,7 @@ REM   3) Connect NodeMCU via USB, find its COM port in Device Manager
 REM   4) Hold BOOT button, run this script, release BOOT at "Connecting..."
 REM   5) The script asks for the COM port interactively
 
-set /p PORT=COM-Port eingeben (z.B. COM3): $
+set /p PORT=COM-Port eingeben (z.B. COM3): 
 set BAUD=921600
 set DIR=%~dp0
 
@@ -23,7 +23,7 @@ if not exist "%DIR%nodemcu_bridge_ble.ino.bin" (
 )
 
 python -m esptool --chip esp32 --port %PORT% --baud %BAUD% ^
-  write-flash -z 0x1000 "%DIR%nodemcu_bridge_ble.ino.bootloader.bin" ^
+  write-flash --force -z 0x1000 "%DIR%nodemcu_bridge_ble.ino.bootloader.bin" ^
   0x8000 "%DIR%nodemcu_bridge_ble.ino.partitions.bin" ^
   0x10000 "%DIR%nodemcu_bridge_ble.ino.bin"
 
