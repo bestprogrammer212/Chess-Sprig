@@ -152,10 +152,11 @@ class NetTests(unittest.TestCase):
 
     # --- memory-safety regression tests -------------------------------------
     # The TLS handshake fragments the heap so badly that a fresh multi-KB
-    # allocation for the response body fails even with ~70KB free (this is
+    # allocation for the response body fails even with ~65KB free (this is
     # what crashed /api/account/me on the device).  The Reader must therefore
-    # reuse the SCRATCH buffer allocated at exec time and never copy a big
-    # body into a new block.
+    # reuse the preallocated SCRATCH buffer and never copy a big body into a
+    # new block.  SCRATCH is only 8KB: large enough for the real ~7.9KB
+    # account response, small enough to leave room for the handshake.
 
     def test_scratch_allocated_lazily(self):
         m = self.m
@@ -167,9 +168,26 @@ class NetTests(unittest.TestCase):
         r = m['Reader'](FakeSock([b'']))
         self.assertIs(r.buf, m['SCRATCH'])
         # growing the buffer must not replace the preallocated object
-        r.buf += b'x' * 9000
+        r.buf += b'x' * 8000
         self.assertIs(r.buf, m['SCRATCH'])
-        self.assertEqual(len(m['SCRATCH']), 9000)
+        self.assertEqual(len(m['SCRATCH']), 8000)
+
+    def test_scratch_allocation_is_non_fatal(self):
+        # a failed body-buffer allocation must degrade to a small bytearray,
+        # never raise out of request()
+        m = self.m
+        m['SCRATCH'] = None
+        real = bytearray
+        def oom(*a, **k):
+            raise MemoryError('oom')
+        m['bytearray'] = oom
+        try:
+            m['_scratch']()
+        finally:
+            m['bytearray'] = real
+        self.assertIsNone(m['SCRATCH'])
+        m['_scratch']()
+        self.assertIsInstance(m['SCRATCH'], bytearray)
 
     def _read_headers(self, resp):
         r = self.m['Reader'](FakeSock([resp]))
@@ -209,11 +227,12 @@ class NetTests(unittest.TestCase):
         self.assertEqual(self._body(resp), payload)
 
     def test_api_get_large_account_body(self):
-        # ~8.6KB, the size of the real /api/account/me response that crashed
+        # >8KB, so it exercises the grow path; the real /api/account/me
+        # response measured on the device is ~7.9KB and fits SCRATCH directly
         payload = (b'{"id":"a1","username":"alice","perfs":{'
                    + b','.join(b'"p%d":{"games":%d,"rating":%d}' % (i, i, 1500 + i)
                                for i in range(260)) + b'}}')
-        self.assertGreater(len(payload), 8000)
+        self.assertGreater(len(payload), 8192)
         resp = (b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(payload)) + payload
         self.m['_open_socket'] = lambda timeout: FakeSock([resp])
         out = self.m['api_get']('/api/account/me')
@@ -254,6 +273,25 @@ class NetTests(unittest.TestCase):
         self.m['_open_socket'] = lambda timeout: FakeSock([raw + body])
         st = self.m['Stream']('/api/board/game/stream/g1')
         self.assertEqual(st.nd.poll(), ev1.decode())
+
+    def test_request_drops_scratch_to_fit_tls(self):
+        # if the handshake is out of memory the body buffer is dropped for the
+        # retry and rebuilt afterwards, so the body still gets a buffer
+        m = self.m
+        m['_scratch']()
+        calls = {'n': 0}
+        resp = b'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello'
+        def flaky(timeout):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise MemoryError('oom')
+            return FakeSock([resp])
+        m['_open_socket'] = flaky
+        st, h, body = m['request']('GET', '/x')
+        self.assertEqual(calls['n'], 2)
+        self.assertEqual(st, 200)
+        self.assertEqual(bytes(body), b'hello')
+        self.assertIsInstance(m['SCRATCH'], bytearray)
 
     def test_repeated_requests_reuse_scratch(self):
         for i in range(4):
