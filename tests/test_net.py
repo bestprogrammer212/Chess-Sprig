@@ -157,10 +157,13 @@ class NetTests(unittest.TestCase):
     # reuse the SCRATCH buffer allocated at exec time and never copy a big
     # body into a new block.
 
-    def test_scratch_preallocated_and_reused(self):
+    def test_scratch_allocated_lazily(self):
         m = self.m
+        m['SCRATCH'] = None
+        self.assertIsNone(m['SCRATCH'])   # nothing allocated at exec time
+        m['_scratch']()                   # allocated on first network use
         self.assertIsInstance(m['SCRATCH'], bytearray)
-        m['SCRATCH'][:] = b''
+        self.assertEqual(len(m['SCRATCH']), 0)
         r = m['Reader'](FakeSock([b'']))
         self.assertIs(r.buf, m['SCRATCH'])
         # growing the buffer must not replace the preallocated object

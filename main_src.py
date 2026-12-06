@@ -234,7 +234,8 @@ DISP=_A
 BMP=_A
 GRP=_A
 def init_display():
-	global DISP,BMP,GRP
+	global DISP,BMP,GRP,SCRATCH
+	SCRATCH=_A;gc.collect()  # give the 10KB bitmap its room; rebuilt before TLS
 	try:_init_display_hw()
 	except MemoryError:print('NOT ENOUGH RAM for the display bitmap.');print('Boot code.py from flash instead: copy it to the CIRCUITPY drive over USB, then reset.');print('(Do not use %Run in the web editor - it duplicates the source in RAM.)');raise
 
@@ -657,11 +658,17 @@ def _rcv(s,n):
 	try:print('rcv: no method worked, dir=',dir(s))
 	except Exception:0
 	raise AttributeError('socket has no recv/read/recv_into')
-SCRATCH=bytearray(16384)  # preallocated contiguous body buffer (allocated at exec time, before TLS fragments the heap)
+SCRATCH=_A  # 16KB body buffer; allocated by _scratch() just before TLS (never at exec time)
+def _scratch():
+	global SCRATCH
+	if SCRATCH is _A:
+		gc.collect()
+		SCRATCH=bytearray(16384)
+	SCRATCH[:]=b''
 class Reader:
 	def __init__(A,sock,scratch=_B):
 		A.s=sock;A.off=0
-		if scratch:SCRATCH[:]=b'';A.buf=SCRATCH
+		if scratch:_scratch();A.buf=SCRATCH
 		else:A.buf=bytearray()
 	def _compact(A):
 		if A.off>4096:A.buf[:A.off]=b'';A.off=0
@@ -752,6 +759,7 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
 		E.append('Content-Type: '+(ctype or _A7));E.append('Content-Length: '+str(len(A)))
 	REQ=('\r\n'.join(E)+'\r\n\r\n').encode()
 	if A:REQ+=A
+	_scratch()  # allocate the body buffer BEFORE the TLS handshake fragments the heap
 	try:B=_open_socket(F)
 	except MemoryError:
 		print('net: MemoryError on socket, retry after gc; free=',gc.mem_free())
@@ -1848,12 +1856,12 @@ def _set_rtc():
 		print('rtc set to fixed 2026-12-03:',r.datetime)
 	except Exception as E:print('rtc fixed set failed:',E)
 def main():
-	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;SCRATCH[:]=b'';gc.collect();init_display();SND=SilentSound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
+	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;gc.collect();init_display();SND=SilentSound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
 	if not TOKEN or TOKEN.startswith('lip_YOUR'):
 		print('TOKEN is placeholder - edit code.py')
 		status_screen('Set TOKEN','edit code.py first',4)
 	else:
-		release_display_for_tls();gc.collect()
+		release_display_for_tls();gc.collect();_scratch()
 		POOL=socketpool.SocketPool(wifi.radio);_set_rtc();gc.collect();SSLCTX=_make_sslctx();GTS_ROOT_R4='';gc.collect()
 		gc.collect();gc.collect();gc.collect();print('free heap before login:',gc.mem_free());login_error=_A
 		try:C=api_get(_Ac);MY_NAME=C.get(_m,'me');MY_ID=str(C.get(_J,'')).lower()
