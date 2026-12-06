@@ -1,2 +1,4 @@
 # never commit WiFi credentials
 wifi.json
+__pycache__/
+*.pyc

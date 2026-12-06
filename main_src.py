@@ -422,39 +422,77 @@ def _radio_reset():
 	_radio_warmup()
 def _scan_ap(ssid):
 	for _ in range(2):
+		res=[]
 		try:
-			res=[]
+			for r in wifi.radio.start_scanning_networks():res.append(r)
+		except TypeError:
+			wifi.radio.start_scanning_networks()
+			res=list(getattr(wifi.radio,'scan_results',[])or[])
+		except Exception:
+			try:res=list(wifi.radio.scan_networks()or[])
+			except Exception as E:print('wifi: scan failed:',E);res=[]
+		def _ssid(r):
+			s=getattr(r,'ssid','')
+			return s.decode(_U,_i)if isinstance(s,bytes)else str(s)
+		print('wifi: scan found',len(res),'networks:',[_ssid(r)[:12]for r in res[:8]])
+		for r in res:
 			try:
-				for r in wifi.radio.start_scanning_networks():res.append(r)
-			except TypeError:
-				wifi.radio.start_scanning_networks()
-				res=list(getattr(wifi.radio,'scan_results',[])or[])
-			for r in res:
-				try:
-					if r.ssid.decode(_U,_i)==ssid:return r.channel,r.bssid
-				except Exception:0
-		except Exception as E:print('wifi: scan failed:',E)
+				if _ssid(r)==ssid:return r.channel,r.bssid
+			except Exception:0
 		time.sleep(2)
 	return _A,_A
+def _scan_ap_all(ssid):
+	# all (channel,bssid) of the SSID - mesh/repeaters expose several
+	res=[]
+	try:
+		for r in wifi.radio.start_scanning_networks():res.append(r)
+	except TypeError:
+		wifi.radio.start_scanning_networks()
+		res=list(getattr(wifi.radio,'scan_results',[])or[])
+	except Exception:
+		try:res=list(wifi.radio.scan_networks()or[])
+		except Exception:res=[]
+	out=[]
+	for r in res:
+		try:
+			s=getattr(r,'ssid','')
+			s=s.decode(_U,_i)if isinstance(s,bytes)else str(s)
+			if s==ssid:out.append((r.channel,r.bssid))
+		except Exception:0
+	return out
+_APS=[]
 def connect_wifi(ssid,password):
+	global _APS
 	G='wifi connect error (attempt %d):';B=password;A=ssid;print('wifi: connecting to %r (pw len %d) ...'%(A,len(B)))
 	_radio_warmup()
 	E=_A
-	for D in range(4):
+	for D in range(6):
 		if wifi_connected():break
 		if D>=1:_radio_reset()
 		print('wifi: attempt',D+1)
 		try:
 			if D==0:wifi.radio.connect(A,B,timeout=30)
 			elif D==1:
-				CH,BS=_scan_ap(A)
-				print('wifi: scan -> channel',CH,'bssid',BS)
-				try:wifi.radio.connect(A,B,timeout=30,channel=CH,bssid=BS)
-				except TypeError:wifi.radio.connect(A,B,timeout=30)
+				APS=_scan_ap_all(A);_APS=APS
+				print('wifi: scan -> %d AP(s) for %r'%(len(APS),A))
+				if APS:
+					CH,BS=APS[0]
+					print('wifi: scan -> channel',CH,'bssid',BS)
+					try:wifi.radio.connect(A,B,timeout=30,channel=CH,bssid=BS)
+					except TypeError:wifi.radio.connect(A,B,timeout=30)
+				else:wifi.radio.connect(A,B,timeout=30)
 			elif D==2:wifi.radio.connect(A,B)
 			else:
-				try:wifi.radio.connect_to_ap(A,B)
-				except AttributeError:wifi.radio.connect(A,B,timeout=30)
+				# try the other BSSIDs of the (mesh) AP on later attempts
+				APS=_APS
+				if APS:
+					CH,BS=APS[D%len(APS)]
+					print('wifi: attempt bssid',BS,'channel',CH)
+					try:wifi.radio.connect(A,B,timeout=30,channel=CH,bssid=BS)
+					except TypeError:wifi.radio.connect(A,B,timeout=30)
+				else:
+					try:wifi.radio.connect_to_ap(A,B)
+					except AttributeError:wifi.radio.connect(A,B,timeout=30)
 		except TypeError:
 			try:wifi.radio.connect(A,B)
 			except Exception as C:E=C;print(G%(D+1),C)
@@ -619,16 +657,11 @@ def _rcv(s,n):
 	try:print('rcv: no method worked, dir=',dir(s))
 	except Exception:0
 	raise AttributeError('socket has no recv/read/recv_into')
-SCRATCH=bytearray(16384)  # preallocated contiguous body buffer (allocated early, before TLS fragments the heap)
 class Reader:
 	def __init__(A,sock,scratch=_B):
-		A.s=sock;A.off=0
-		if scratch:SCRATCH[:]=b'';A.buf=SCRATCH
-		else:A.buf=bytearray()
-	def _compact(A):
-		if A.off>4096:A.buf[:A.off]=b'';A.off=0
+		A.s=sock;A.off=0;A.buf=bytearray()
 	def fill(A):
-		gc.collect();A._compact()
+		gc.collect()
 		B=_rcv(A.s,512)
 		if not B:raise EOFError('closed')
 		A.buf+=B
@@ -636,14 +669,14 @@ class Reader:
 		while _B:
 			B=A.buf.find(_V,A.off)
 			if B>=0:
-				C=bytes(A.buf[A.off:B]);A.off=B+1;A._compact()
+				C=bytes(A.buf[A.off:B]);A.off=B+1
 				return C.rstrip(b'\r').decode(_U,_i)
 			A.fill()
 	def read(A,n):
 		while len(A.buf)-A.off<n:A.fill()
-		B=bytes(A.buf[A.off:A.off+n]);A.off+=n;A._compact();return B
+		B=bytes(A.buf[A.off:A.off+n]);A.off+=n;return B
 	def read_all(A,deadline):
-		A.buf[:A.off]=b'';A.off=0
+		out=bytearray();out+=A.buf[A.off:];A.off=0;A.buf[:]=b''
 		while _B:
 			if time.monotonic()>deadline:raise TimeoutError('body read timeout')
 			try:C=_rcv(A.s,512)
@@ -651,13 +684,14 @@ class Reader:
 				if is_timeout(D):continue
 				raise
 			if not C:break
-			A.buf+=C
-		return A.buf
+			out+=C
+		return bytes(out)
 	def body(A,headers,timeout=30):
 		gc.collect()
 		C=headers;F=C.get(_AV,'')
 		if'chunked'in F.lower():
-			# accumulate in SCRATCH without copying chunks (heap is fragmented after TLS)
+			# decode chunks and accumulate the real body bytes
+			out=bytearray()
 			while _B:
 				G=A.line()
 				try:B=int(G.split(';')[0].strip()or'0',16)
@@ -666,17 +700,10 @@ class Reader:
 					while _B:
 						if A.line()=='':break
 					break
-				while len(A.buf)-A.off<B+2:A.fill()
-				A.off+=B+2;A._compact()
-			A.buf[:A.off]=b'';A.off=0
-			D=A.buf;A.buf=SCRATCH;return D
+				out+=A.read(B);A.read(2)
+			return bytes(out)
 		E=C.get('content-length')
-		if E:
-			# hand over the preallocated buffer itself - NO big copy (heap is fragmented after TLS)
-			n=int(E)
-			while len(A.buf)-A.off<n:A.fill()
-			A.buf[:A.off]=b'';A.buf[n:]=b'';A.off=0
-			B=A.buf;A.buf=SCRATCH;return B
+		if E:return A.read(int(E))
 		return A.read_all(time.monotonic()+timeout)
 def _dbg_exc(B):
 	try:
@@ -719,7 +746,7 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
 def qe(s):
 	B=[]
 	for A in str(s):
-		if A.isalnum()or A in'-._~':B.append(A)
+		if('a'<=A<='z')or('A'<=A<='Z')or('0'<=A<='9')or A in'-._~':B.append(A)
 		else:
 			for C in A.encode(_U):B.append('%%%02X'%C)
 	return''.join(B)
@@ -1366,14 +1393,16 @@ def game_screen(game_id):
 					if N and A.status==_K:B.select(D);SND.play(_M)
 				elif D==B.sel:B.deselect();SND.play(_N)
 				elif D in B.dots:
-					C=_A;K=''
+					C=_A
 					for E in A.game.legal():
 						if E[0]==B.sel and E[1]==D:
 							if E[2]:
 								K=promo_dialog(A.my_color)
-								if K is _A:C=_A;break
-								if E[2]==K:C=E
+								if K is _A:break
+								for F in A.game.legal():
+									if F[0]==B.sel and F[1]==D and F[2]==K:C=F;break
 							else:C=E
+							break
 					if C is not _A:
 						O=uci_of(C);B.deselect()
 						try:
@@ -1456,14 +1485,16 @@ def puzzle_screen(mode):
 						if R:A.select(C);SND.play(_M)
 					elif C==A.sel:A.deselect()
 					elif C in A.dots:
-						I=_A;O=''
+						I=_A
 						for D in B.legal():
 							if D[0]==A.sel and D[1]==C:
 								if D[2]:
 									O=promo_dialog(B.active)
 									if O is _A:break
-									if D[2]==O:I=D
+									for E2 in B.legal():
+										if E2[0]==A.sel and E2[1]==C and E2[2]==O:I=E2;break
 								else:I=D
+								break
 						if I is not _A:
 							P=uci_of(I);A.deselect();Q=bool(E)and P==E[0]
 							if not Q and E and len(P)==len(E[0]):Q=_D
@@ -1679,15 +1710,16 @@ def local_play_screen():
 					else:SND.play(_O)
 				elif C==A.sel:A.deselect()
 				elif C in A.dots:
-					I=_A;O=''
+					I=_A
 					for D in G.legal():
 						if D[0]==A.sel and D[1]==C:
 							if D[2]:
 								O=promo_dialog(G.active)
 								if O is _A:break
-								I=D if D[2]==O else _A
+								for E2 in G.legal():
+									if E2[0]==A.sel and E2[1]==C and E2[2]==O:I=E2;break
 							else:I=D
-							if I is not _A:break
+							break
 					if I is not _A and G.push_uci(uci_of(I)):
 						P=uci_of(I);A.deselect();A.start_anim(name_sq(P[0:2]),name_sq(P[2:4]),G.board[name_sq(P[2:4])]);SND.play(_G);A.sync_from_game();A.flip();A.mark_all()
 						E=game_end(G)
@@ -1765,7 +1797,7 @@ def _set_rtc():
 		print('rtc set to fixed 2026-12-03:',r.datetime)
 	except Exception as E:print('rtc fixed set failed:',E)
 def main():
-	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4,SCRATCH;SCRATCH[:]=b'';gc.collect();init_display();SND=SilentSound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
+	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;gc.collect();init_display();SND=SilentSound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
 	if not TOKEN or TOKEN.startswith('lip_YOUR'):
 		print('TOKEN is placeholder - edit code.py')
 		status_screen('Set TOKEN','edit code.py first',4)

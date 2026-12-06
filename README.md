@@ -65,9 +65,8 @@ TOKEN = 'lip_...'   # create at https://lichess.org/account/oauth/token (scope: 
 
 > The program is *packed* into `payload.a85` (one zlib+a85 chunk per line) and streamed line by
 > line by the small `code.py` loader, so the payload is never fully in RAM. To edit the
-> program, use the unpack/repack one-liners in the header comment of `code.py` — do not edit `payload.a85` directly.
-> program, use the unpack/repack one-liners in the header comment of `code.py` — do not edit `P`
-> directly. The `zlib` module is included in standard Pico W CircuitPython builds.
+> program, use the unpack/repack one-liners in the header comment of `code.py` — do not edit
+> `payload.a85` directly. The `zlib` module is included in standard Pico W CircuitPython builds.
 
 `board:play` is required to play games; read-only features (puzzles, TV, profile, …) work with any token.
 The token is never printed or logged.
