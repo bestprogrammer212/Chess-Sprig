@@ -531,7 +531,7 @@ _last_req=.0
 class ApiError(Exception):
 	def __init__(A,code,body=_L):
 		B=body;A.code=code
-		try:A.body=B.decode(_U,_i)if isinstance(B,bytes)else str(B)
+		try:A.body=bytes(B).decode(_U,_i)if isinstance(B,(bytes,bytearray))else str(B)
 		except Exception:A.body=''
 		Exception.__init__(A,'HTTP %s: %s'%(code,A.body[:120]))
 def is_timeout(e):
@@ -657,10 +657,20 @@ def _rcv(s,n):
 	try:print('rcv: no method worked, dir=',dir(s))
 	except Exception:0
 	raise AttributeError('socket has no recv/read/recv_into')
+SCRATCH=bytearray(16384)  # preallocated contiguous body buffer (allocated at exec time, before TLS fragments the heap)
 class Reader:
 	def __init__(A,sock,scratch=_B):
-		A.s=sock;A.off=0;A.buf=bytearray()
+		A.s=sock;A.off=0
+		if scratch:SCRATCH[:]=b'';A.buf=SCRATCH
+		else:A.buf=bytearray()
+	def _compact(A):
+		if A.off>4096:A.buf[:A.off]=b'';A.off=0
 	def fill(A):
+		gc.collect();A._compact()
+		B=_rcv(A.s,512)
+		if not B:raise EOFError('closed')
+		A.buf+=B
+	def _fill(A):
 		gc.collect()
 		B=_rcv(A.s,512)
 		if not B:raise EOFError('closed')
@@ -669,14 +679,24 @@ class Reader:
 		while _B:
 			B=A.buf.find(_V,A.off)
 			if B>=0:
-				C=bytes(A.buf[A.off:B]);A.off=B+1
+				C=bytes(A.buf[A.off:B]);A.off=B+1;A._compact()
 				return C.rstrip(b'\r').decode(_U,_i)
 			A.fill()
+	def _line(A):
+		while _B:
+			B=A.buf.find(_V,A.off)
+			if B>=0:
+				C=bytes(A.buf[A.off:B]);A.off=B+1
+				return C.rstrip(b'\r').decode(_U,_i)
+			A._fill()
 	def read(A,n):
 		while len(A.buf)-A.off<n:A.fill()
+		B=bytes(A.buf[A.off:A.off+n]);A.off+=n;A._compact();return B
+	def _read(A,n):
+		while len(A.buf)-A.off<n:A._fill()
 		B=bytes(A.buf[A.off:A.off+n]);A.off+=n;return B
 	def read_all(A,deadline):
-		out=bytearray();out+=A.buf[A.off:];A.off=0;A.buf[:]=b''
+		A.buf[:A.off]=b'';A.off=0
 		while _B:
 			if time.monotonic()>deadline:raise TimeoutError('body read timeout')
 			try:C=_rcv(A.s,512)
@@ -684,26 +704,38 @@ class Reader:
 				if is_timeout(D):continue
 				raise
 			if not C:break
-			out+=C
-		return bytes(out)
+			A.buf+=C
+		return A.buf
 	def body(A,headers,timeout=30):
 		gc.collect()
 		C=headers;F=C.get(_AV,'')
 		if'chunked'in F.lower():
-			# decode chunks and accumulate the real body bytes
-			out=bytearray()
+			# decode chunks in place inside SCRATCH; each chunk is copied in
+			# small pieces so no second big contiguous block is ever allocated
+			w=0
 			while _B:
-				G=A.line()
+				G=A._line()
 				try:B=int(G.split(';')[0].strip()or'0',16)
 				except Exception:B=0
 				if B==0:
 					while _B:
-						if A.line()=='':break
+						if A._line()=='':break
 					break
-				out+=A.read(B);A.read(2)
-			return bytes(out)
+				left=B
+				while left>0:
+					m=left if left<256 else 256
+					d=A._read(m)
+					A.buf[w:w+m]=d
+					w+=m;left-=m
+				A._read(2)
+			A.buf[w:]=b''
+			D=A.buf;A.buf=SCRATCH;return D
 		E=C.get('content-length')
-		if E:return A.read(int(E))
+		if E:
+			n=int(E)
+			while len(A.buf)-A.off<n:A.fill()
+			A.buf[:A.off]=b'';A.buf[n:]=b'';A.off=0
+			B=A.buf;A.buf=SCRATCH;return B
 		return A.read_all(time.monotonic()+timeout)
 def _dbg_exc(B):
 	try:
@@ -761,14 +793,27 @@ def api_get(path,**A):return api_json('GET',path,**A)
 def api_post(path,body=_A,ctype=_AW,**A):return api_json('POST',path,body=body,ctype=ctype,**A)
 def api_delete(path,**A):return api_json('DELETE',path,**A)
 def api_ndjson_list(path,timeout=60):
-	C,E,B=request('GET',path,accept=_A8,timeout=timeout)
-	if C>=400:raise ApiError(C,B if B else _L)
-	D=[]
-	for A in B.split(_V):
-		A=A.strip()
-		if A:
-			try:D.append(json.loads(A.decode(_U,_i)))
+	# stream the NDJSON list through Ndjson instead of buffering the whole
+	# body in SCRATCH (a 30-game list is ~20KB, larger than the 16KB buffer)
+	C,E,G,B=request('GET',path,accept=_A8,timeout=timeout,stream=_B)
+	if C>=400:
+		F=G.body(E)
+		try:B.close()
+		except Exception:0
+		raise ApiError(C,F)
+	B.settimeout(.1);nd=Ndjson(B,E)
+	if G.off<len(G.buf):nd.buf=bytes(G.buf[G.off:])+nd.buf
+	D=[];dl=time.monotonic()+timeout
+	try:
+		while time.monotonic()<dl:
+			try:A=nd.poll()
+			except EOFError:break
+			if not A:continue
+			try:D.append(json.loads(A))
 			except Exception:0
+	finally:
+		try:B.close()
+		except Exception:0
 	return D
 class Ndjson:
 	def __init__(A,sock,headers):A.s=sock;A.buf=_L;A.out=_L;A.chunked='chunked'in headers.get(_AV,'').lower();A.chunk_left=0;A.eof=_D;A.last_data=time.monotonic()
@@ -781,7 +826,9 @@ class Ndjson:
 		A.buf+=B;A.last_data=time.monotonic();return _B
 	def _pump(A):
 		if not A.chunked:
-			if A._recv():A.out+=A.buf;A.buf=_L;return _B
+			try:B=A._recv()
+			except EOFError:A.eof=_B;return _B
+			if B:A.out+=A.buf;A.buf=_L;return _B
 			return _D
 		if A.chunk_left==0:
 			if _V not in A.buf:return A._recv()
@@ -817,7 +864,9 @@ class Stream:
 			try:B.close()
 			except Exception:0
 			raise ApiError(C,F)
-		B.settimeout(.1);A.nd=Ndjson(B,D);A.backoff=1.
+		B.settimeout(.1);A.nd=Ndjson(B,D)
+		if E.off<len(E.buf):A.nd.buf=bytes(E.buf[E.off:])+A.nd.buf
+		A.backoff=1.
 	def _reconnect(A):
 		if A.nd is not _A:
 			try:A.nd.s.close()
@@ -1252,7 +1301,9 @@ def play_menu():
 def seek_game(minutes,inc):
 	H='/api/board/seek';D=minutes;C=Stream(_AA);I='rated=true&time=%d&increment=%d&color=random'%(D,inc);E,F,J,B=request('POST',H,body=I,ctype=_AW,accept=_A8,timeout=30,stream=_B)
 	if E>=400:K=J.body(F);B.close();C.close();raise ApiError(E,K)
-	B.settimeout(.1);L=Ndjson(B,F);M=banner('Seeking %d+%d'%(D,inc),'J cancel\nL hold back')
+	B.settimeout(.1);L=Ndjson(B,F)
+	if J.off<len(J.buf):L.buf=bytes(J.buf[J.off:])+L.buf
+	M=banner('Seeking %d+%d'%(D,inc),'J cancel\nL hold back')
 	try:
 		N=time.monotonic()
 		while time.monotonic()-N<180:
@@ -1797,7 +1848,7 @@ def _set_rtc():
 		print('rtc set to fixed 2026-12-03:',r.datetime)
 	except Exception as E:print('rtc fixed set failed:',E)
 def main():
-	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;gc.collect();init_display();SND=SilentSound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
+	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;SCRATCH[:]=b'';gc.collect();init_display();SND=SilentSound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
 	if not TOKEN or TOKEN.startswith('lip_YOUR'):
 		print('TOKEN is placeholder - edit code.py')
 		status_screen('Set TOKEN','edit code.py first',4)

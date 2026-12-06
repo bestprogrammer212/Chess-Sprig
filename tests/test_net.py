@@ -8,13 +8,25 @@ class FakeSock:
     def __init__(self, chunks):
         self.chunks = list(chunks)
         self.sent = b''
+        self.timeout = None
 
     def recv(self, n):
-        return self.chunks.pop(0) if self.chunks else b''
+        # behave like a real socket: never return more than n bytes
+        if not self.chunks:
+            return b''
+        c = self.chunks[0]
+        if len(c) <= n:
+            self.chunks.pop(0)
+            return c
+        self.chunks[0] = c[n:]
+        return c[:n]
 
     def send(self, b):
         self.sent += b
         return len(b)
+
+    def settimeout(self, t):
+        self.timeout = t
 
     def close(self):
         pass
@@ -54,6 +66,7 @@ class NetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.m = payload_loader.load_payload()
+        cls.m['TOKEN'] = 'lip_TEST'   # request() reads the global TOKEN
 
     def _body(self, resp, slow=False):
         sock = SlowSock(resp) if slow else FakeSock([resp])
@@ -136,6 +149,115 @@ class NetTests(unittest.TestCase):
         self.assertEqual(f(60000), '1:00')
         self.assertEqual(f(61500), '1:01')
         self.assertEqual(f(-5), '0.0')
+
+    # --- memory-safety regression tests -------------------------------------
+    # The TLS handshake fragments the heap so badly that a fresh multi-KB
+    # allocation for the response body fails even with ~70KB free (this is
+    # what crashed /api/account/me on the device).  The Reader must therefore
+    # reuse the SCRATCH buffer allocated at exec time and never copy a big
+    # body into a new block.
+
+    def test_scratch_preallocated_and_reused(self):
+        m = self.m
+        self.assertIsInstance(m['SCRATCH'], bytearray)
+        m['SCRATCH'][:] = b''
+        r = m['Reader'](FakeSock([b'']))
+        self.assertIs(r.buf, m['SCRATCH'])
+        # growing the buffer must not replace the preallocated object
+        r.buf += b'x' * 9000
+        self.assertIs(r.buf, m['SCRATCH'])
+        self.assertEqual(len(m['SCRATCH']), 9000)
+
+    def _read_headers(self, resp):
+        r = self.m['Reader'](FakeSock([resp]))
+        r.line()
+        headers = {}
+        while True:
+            line = r.line()
+            if line == '':
+                break
+            k, _, v = line.partition(':')
+            headers[k.strip().lower()] = v.strip()
+        return r, headers
+
+    def test_content_length_hands_over_scratch_without_copy(self):
+        payload = b'{"username":"alice","id":"a1"}'
+        resp = (b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(payload)) + payload
+        r, headers = self._read_headers(resp)
+        body = r.body(headers, 5)
+        self.assertEqual(bytes(body), payload)
+        self.assertIs(body, self.m['SCRATCH'])  # no second big block
+
+    def test_large_content_length_body(self):
+        payload = b'{"x":"' + b'a' * 9000 + b'"}'
+        resp = (b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(payload)) + payload
+        self.assertEqual(self._body(resp), payload)
+
+    def test_large_chunked_body(self):
+        payload = b'{"x":"' + b'a' * 9000 + b'"}'
+        resp = (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunked(payload, 512))
+        self.assertEqual(self._body(resp), payload)
+
+    def test_chunked_body_with_embedded_newlines(self):
+        # NDJSON: the decoded body contains '\n' separators
+        rows = [b'{"i":%d,"s":"%s"}' % (i, b'x' * 40) for i in range(200)]
+        payload = b'\n'.join(rows) + b'\n'
+        resp = (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunked(payload, 300))
+        self.assertEqual(self._body(resp), payload)
+
+    def test_api_get_large_account_body(self):
+        # ~8.6KB, the size of the real /api/account/me response that crashed
+        payload = (b'{"id":"a1","username":"alice","perfs":{'
+                   + b','.join(b'"p%d":{"games":%d,"rating":%d}' % (i, i, 1500 + i)
+                               for i in range(260)) + b'}}')
+        self.assertGreater(len(payload), 8000)
+        resp = (b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(payload)) + payload
+        self.m['_open_socket'] = lambda timeout: FakeSock([resp])
+        out = self.m['api_get']('/api/account/me')
+        self.assertEqual(out['username'], 'alice')
+        self.assertEqual(out['id'], 'a1')
+
+    def test_api_ndjson_list_streams_large_response(self):
+        # a 30-game list is ~20KB: it must be streamed, not buffered in SCRATCH
+        rows = [b'{"id":"g%05d","moves":"%s","opening":{"eco":"C44","name":"Ponziani","ply":4}}'
+                % (i, b'e4 e5 Nf3 Nc6 ' * 20) for i in range(60)]
+        body = b'\n'.join(rows) + b'\n'
+        self.assertGreater(len(body), 16384)
+        resp = (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunked(body, 512))
+        self.m['_open_socket'] = lambda timeout: FakeSock([resp])
+        out = self.m['api_ndjson_list']('/api/games/user/x', timeout=30)
+        self.assertEqual(len(out), 60)
+        self.assertEqual(out[0]['id'], 'g00000')
+        self.assertEqual(out[-1]['id'], 'g00059')
+
+    def test_api_ndjson_list_content_length_last_line(self):
+        # non-chunked NDJSON without a trailing newline: the last row must not be lost
+        rows = [b'{"i":%d}' % i for i in range(50)]
+        body = b'\n'.join(rows)
+        resp = (b'HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: %d\r\n\r\n'
+                % len(body)) + body
+        self.m['_open_socket'] = lambda timeout: FakeSock([resp])
+        out = self.m['api_ndjson_list']('/x', timeout=30)
+        self.assertEqual(len(out), 50)
+        self.assertEqual(out[-1]['i'], 49)
+
+    def test_stream_first_event_not_lost(self):
+        # the Reader reads headers with 512-byte fills, so the first event can
+        # already be sitting in its buffer; Ndjson must be seeded with it
+        ev1 = b'{"type":"gameFull","id":"g1"}'
+        ev2 = b'{"type":"gameState","moves":"e2e4"}'
+        raw = b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
+        body = (b'%x\r\n' % (len(ev1) + 1 + len(ev2) + 1)) + ev1 + b'\n' + ev2 + b'\n' + b'0\r\n\r\n'
+        self.m['_open_socket'] = lambda timeout: FakeSock([raw + body])
+        st = self.m['Stream']('/api/board/game/stream/g1')
+        self.assertEqual(st.nd.poll(), ev1.decode())
+
+    def test_repeated_requests_reuse_scratch(self):
+        for i in range(4):
+            payload = b'{"i":%d}' % i
+            resp = (b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(payload)) + payload
+            self.assertEqual(self._body(resp), payload)
+            self.assertEqual(bytes(self.m['SCRATCH']), payload)
 
 
 if __name__ == '__main__':

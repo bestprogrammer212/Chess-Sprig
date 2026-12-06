@@ -113,6 +113,26 @@ Built in, pure Python (~300 lines): FEN parse/serialize, full legal move generat
 castling, en passant, promotion), UCI and SAN. Verified against standard perft suites
 (startpos depth 4 = 197281, Kiwipete depth 3 = 97862, …).
 
+## Development
+
+`main_src.py` is the editable source; `payload.a85` is the packed program that `code.py` streams on
+the device. After editing `main_src.py`, repack on your PC (never on the Sprig — it has no base64):
+
+```sh
+python3 tests/repack.py
+```
+
+A PC test suite lives in `tests/` (CPython only, never on the Sprig):
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+It unpacks `payload.a85` exactly the way `code.py` does, checks that it matches `main_src.py`, and
+covers the chess engine (perft, FEN/SAN/UCI/PGN, outcomes), the HTTP body reader (chunked /
+Content-Length / until-close, including split `recv()` calls), NDJSON, query encoding, Lichess
+`gameFull`/`gameState` handling, input, board rendering and the promotion dialog.
+
 ## Troubleshooting
 
 - **`MemoryError` via `%Run` in the web editor** → use USB instead: copy `code.py` onto the
@@ -122,9 +142,9 @@ castling, en passant, promotion), UCI and SAN. Verified against standard perft s
   (Measured on the rp2040js CircuitPython emulator: a standard Pico build has **209344 bytes** free
   heap at the REPL; the packed `code.py` peaks at ~108 KB even with the paste buffer, and much less
   when autorun from flash.) Check your free RAM in the REPL with `import gc; print(gc.mem_free())`.
-  The packed loader decompresses the program in ~4 KB chunks (`CHUNKS = [...]`), so no single
-  allocation is large. Runtime footprint is kept small via a 5bpp bitmap + 32-color palette (10 KB)
-  and byte-packed sprites. Requires the `zlib` module (standard in Pico W builds).
+  The packed loader streams `payload.a85` line by line (one zlib+a85 chunk per line), so no single
+  allocation is large. Runtime footprint is kept small via a 160x128 16-color bitmap and byte-packed
+  sprites. Requires the `zlib` module (standard in Pico W builds).
 - **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
 - **WiFi fails** → press **K** on the failure screen to re-enter credentials.
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program
