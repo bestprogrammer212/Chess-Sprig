@@ -145,6 +145,10 @@ Content-Length / until-close, including split `recv()` calls), NDJSON, query enc
   The packed loader streams `payload.a85` line by line (one zlib+a85 chunk per line), so no single
   allocation is large. Runtime footprint is kept small via a 160x128 16-color bitmap and byte-packed
   sprites. Requires the `zlib` module (standard in Pico W builds).
+- **`NOT ENOUGH RAM for the display bitmap`** → the 10 KB display bitmap and the 16 KB HTTP body
+  buffer are deliberately not live at the same time: `init_display()` releases the body buffer and
+  `request()` rebuilds it just before the TLS handshake (the handshake fragments the heap, so the
+  buffer must exist beforehand). If it still happens, free RAM by booting from flash (see above).
 - **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
 - **WiFi fails** → press **K** on the failure screen to re-enter credentials.
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program

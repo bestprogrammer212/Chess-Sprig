@@ -61,6 +61,21 @@ class AppTests(unittest.TestCase):
         cls.m['GRP'] = mock_hardware.displayio.Group()
         cls.m['DISP'] = mock_hardware.adafruit_st7735r.ST7735R()
 
+    def test_init_display_releases_scratch(self):
+        # the 10KB display bitmap and the 16KB body buffer must not be live at
+        # the same time: init_display frees SCRATCH, request rebuilds it
+        import mock_hardware
+        m = self.m
+        m['board'].DISPLAY = mock_hardware.adafruit_st7735r.ST7735R()
+        m['SCRATCH'] = bytearray(16384)
+        try:
+            m['init_display']()
+        finally:
+            m['board'].DISPLAY = None
+        self.assertIsNone(m['SCRATCH'])
+        m['_scratch']()
+        self.assertIsInstance(m['SCRATCH'], bytearray)
+
     def test_lichess_game_full_event(self):
         m = self.m
         # avoid opening a real socket for the game stream
