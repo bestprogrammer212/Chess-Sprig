@@ -235,9 +235,16 @@ BMP=_A
 GRP=_A
 def init_display():
 	global DISP,BMP,GRP,SCRATCH
-	SCRATCH=_A;gc.collect()  # give the 10KB bitmap its room; rebuilt before TLS
 	try:_init_display_hw()
-	except MemoryError:print('NOT ENOUGH RAM for the display bitmap.');print('Boot code.py from flash instead: copy it to the CIRCUITPY drive over USB, then reset.');print('(Do not use %Run in the web editor - it duplicates the source in RAM.)');raise
+	except MemoryError:
+		if SCRATCH is not _A:
+			# the 10KB bitmap did not fit next to the body buffer: drop the buffer,
+			# take the bitmap, then rebuild the buffer while the heap is still compact
+			SCRATCH=_A;gc.collect()
+			try:_init_display_hw()
+			except MemoryError:pass
+			else:_scratch();return
+		print('NOT ENOUGH RAM for the display bitmap.');print('Boot code.py from flash instead: copy it to the CIRCUITPY drive over USB, then reset.');print('(Do not use %Run in the web editor - it duplicates the source in RAM.)');raise
 
 def _init_display_hw():
 	global DISP,BMP,GRP
@@ -595,7 +602,7 @@ def _open_socket(timeout):
 		print('net: DNS unavailable; using IP fallback with SNI')
 		C=('104.20.23.26',443)
 	print('net: addr',C)
-	for ct in range(12):
+	for ct in range(4):
 		A=_A;B=_A
 		try:
 			gc.collect();A=POOL.socket(POOL.AF_INET,POOL.SOCK_STREAM);gc.collect()
@@ -616,7 +623,7 @@ def _open_socket(timeout):
 				if A is not _A:A.close()
 			except Exception:0
 			gc.collect();gc.collect()
-			if ct==11:raise
+			if ct==3:raise
 			time.sleep(.5+ct*.5)
 		except OSError as E:
 			print('net: connect/TLS failed:',E)
@@ -658,17 +665,22 @@ def _rcv(s,n):
 	try:print('rcv: no method worked, dir=',dir(s))
 	except Exception:0
 	raise AttributeError('socket has no recv/read/recv_into')
-SCRATCH=_A  # 16KB body buffer; allocated by _scratch() just before TLS (never at exec time)
+SCRATCH=_A  # HTTP body buffer (8KB); allocated by _scratch() while the heap is still compact
+def _memfree():
+	try:return gc.mem_free()
+	except Exception:return-1
 def _scratch():
 	global SCRATCH
 	if SCRATCH is _A:
 		gc.collect()
-		SCRATCH=bytearray(16384)
+		try:SCRATCH=bytearray(8192)
+		except MemoryError:return
 	SCRATCH[:]=b''
 class Reader:
 	def __init__(A,sock,scratch=_B):
 		A.s=sock;A.off=0
-		if scratch:_scratch();A.buf=SCRATCH
+		if scratch:
+			_scratch();A.buf=SCRATCH if SCRATCH is not _A else bytearray()
 		else:A.buf=bytearray()
 	def _compact(A):
 		if A.off>4096:A.buf[:A.off]=b'';A.off=0
@@ -732,6 +744,7 @@ class Reader:
 				while left>0:
 					m=left if left<256 else 256
 					d=A._read(m)
+					if w+m>len(A.buf):A.buf+=bytes(w+m-len(A.buf))
 					A.buf[w:w+m]=d
 					w+=m;left-=m
 				A._read(2)
@@ -752,6 +765,7 @@ def _dbg_exc(B):
 	except Exception:0
 	print('EXC',type(B).__name__,'errno=',getattr(B,'errno',_A),'repr=',repr(B))
 def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
+	global SCRATCH
 	F=timeout;A=body;throttle();gc.collect()
 	E=[method+_b+path+' HTTP/1.1','Host: '+HOST,'User-Agent: sprig-lichess/1.0','Authorization: Bearer '+TOKEN,'Accept: '+accept,'Connection: close']
 	if A is not _A:
@@ -762,9 +776,12 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
 	_scratch()  # allocate the body buffer BEFORE the TLS handshake fragments the heap
 	try:B=_open_socket(F)
 	except MemoryError:
-		print('net: MemoryError on socket, retry after gc; free=',gc.mem_free())
-		gc.collect();time.sleep(1);gc.collect()
+		# the handshake needs a bigger contiguous block than the body buffer
+		# leaves: drop the buffer, retry, then rebuild it for the body
+		print('net: MemoryError on socket, free=',_memfree(),'- drop body buffer and retry')
+		SCRATCH=_A;gc.collect();time.sleep(1);gc.collect()
 		B=_open_socket(F)
+		_scratch()
 	try:
 		_snd(B,REQ)
 		C=Reader(B);J=C.line();G=J.split(_b);H=int(G[1])if len(G)>1 else 0;D={}
@@ -802,7 +819,7 @@ def api_post(path,body=_A,ctype=_AW,**A):return api_json('POST',path,body=body,c
 def api_delete(path,**A):return api_json('DELETE',path,**A)
 def api_ndjson_list(path,timeout=60):
 	# stream the NDJSON list through Ndjson instead of buffering the whole
-	# body in SCRATCH (a 30-game list is ~20KB, larger than the 16KB buffer)
+	# body in SCRATCH (a 30-game list is ~20KB, larger than the 8KB buffer)
 	C,E,G,B=request('GET',path,accept=_A8,timeout=timeout,stream=_B)
 	if C>=400:
 		F=G.body(E)
@@ -1845,6 +1862,8 @@ def _set_rtc():
 		pkt=bytearray(48);pkt[0]=0x1B
 		s.sendto(bytes(pkt),('216.239.35.0',123))
 		data,_=s.recvfrom(48)
+		try:s.close()
+		except Exception:0
 		secs=int.from_bytes(data[40:44],'big')-2208988800
 		r=rtc.RTC();r.datetime=time.gmtime(secs)
 		print('rtc set via NTP:',r.datetime)
@@ -1856,14 +1875,14 @@ def _set_rtc():
 		print('rtc set to fixed 2026-12-03:',r.datetime)
 	except Exception as E:print('rtc fixed set failed:',E)
 def main():
-	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;gc.collect();init_display();SND=SilentSound();INP=Input();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
+	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;gc.collect();init_display();SND=SilentSound();INP=Input();_scratch();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
 	if not TOKEN or TOKEN.startswith('lip_YOUR'):
 		print('TOKEN is placeholder - edit code.py')
 		status_screen('Set TOKEN','edit code.py first',4)
 	else:
-		release_display_for_tls();gc.collect();_scratch()
+		release_display_for_tls();gc.collect()
 		POOL=socketpool.SocketPool(wifi.radio);_set_rtc();gc.collect();SSLCTX=_make_sslctx();GTS_ROOT_R4='';gc.collect()
-		gc.collect();gc.collect();gc.collect();print('free heap before login:',gc.mem_free());login_error=_A
+		gc.collect();gc.collect();gc.collect();print('free heap before login:',_memfree());login_error=_A
 		try:C=api_get(_Ac);MY_NAME=C.get(_m,'me');MY_ID=str(C.get(_J,'')).lower()
 		except Exception as B:login_error=B;_dbg_exc(B);print('account/me failed:',B)
 		gc.collect();init_display();gc.collect()

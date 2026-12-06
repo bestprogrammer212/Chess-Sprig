@@ -61,19 +61,39 @@ class AppTests(unittest.TestCase):
         cls.m['GRP'] = mock_hardware.displayio.Group()
         cls.m['DISP'] = mock_hardware.adafruit_st7735r.ST7735R()
 
-    def test_init_display_releases_scratch(self):
-        # the 10KB display bitmap and the 16KB body buffer must not be live at
-        # the same time: init_display frees SCRATCH, request rebuilds it
+    def test_init_display_keeps_scratch_when_bitmap_fits(self):
+        # the 8KB body buffer is small enough to live next to the 10KB bitmap
         import mock_hardware
         m = self.m
         m['board'].DISPLAY = mock_hardware.adafruit_st7735r.ST7735R()
-        m['SCRATCH'] = bytearray(16384)
+        m['SCRATCH'] = bytearray(8192)
         try:
             m['init_display']()
         finally:
             m['board'].DISPLAY = None
-        self.assertIsNone(m['SCRATCH'])
-        m['_scratch']()
+        self.assertIsInstance(m['SCRATCH'], bytearray)
+
+    def test_init_display_drops_scratch_if_bitmap_fails(self):
+        # round-2 regression: the bitmap allocation must be able to evict the
+        # body buffer, which is then rebuilt while the heap is still compact
+        import mock_hardware
+        m = self.m
+        m['board'].DISPLAY = mock_hardware.adafruit_st7735r.ST7735R()
+        m['SCRATCH'] = bytearray(8192)
+        real = mock_hardware.displayio.Bitmap
+        seen = {'n': 0}
+        def flaky(w, h, n):
+            seen['n'] += 1
+            if seen['n'] == 1:
+                raise MemoryError('oom')
+            return real(w, h, n)
+        mock_hardware.displayio.Bitmap = flaky
+        try:
+            m['init_display']()
+        finally:
+            mock_hardware.displayio.Bitmap = real
+            m['board'].DISPLAY = None
+        self.assertEqual(seen['n'], 2)   # retried once
         self.assertIsInstance(m['SCRATCH'], bytearray)
 
     def test_lichess_game_full_event(self):

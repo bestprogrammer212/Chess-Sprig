@@ -145,10 +145,17 @@ Content-Length / until-close, including split `recv()` calls), NDJSON, query enc
   The packed loader streams `payload.a85` line by line (one zlib+a85 chunk per line), so no single
   allocation is large. Runtime footprint is kept small via a 160x128 16-color bitmap and byte-packed
   sprites. Requires the `zlib` module (standard in Pico W builds).
-- **`NOT ENOUGH RAM for the display bitmap`** → the 10 KB display bitmap and the 16 KB HTTP body
-  buffer are deliberately not live at the same time: `init_display()` releases the body buffer and
-  `request()` rebuilds it just before the TLS handshake (the handshake fragments the heap, so the
-  buffer must exist beforehand). If it still happens, free RAM by booting from flash (see above).
+- **`NOT ENOUGH RAM for the display bitmap`** → the 10 KB display bitmap and the 8 KB HTTP body
+  buffer are both live at boot. `init_display()` first tries to keep the body buffer; if the
+  bitmap allocation fails it drops the buffer, takes the bitmap, then rebuilds the buffer
+  immediately while the heap is still compact. `main()` allocates the body buffer right after
+  `init_display()` and before WiFi, because the WiFi/TLS handshake fragments the heap so badly
+  that a fresh multi-KB allocation fails even with ~65 KB free. If it still happens, free RAM by
+  booting from flash (see above).
+- **`net: socket/TLS MemoryError`, login fails** → the TLS handshake needs a large contiguous
+  block that a fragmented heap cannot provide. The body buffer is kept to 8 KB and allocated
+  before WiFi so the handshake has room, and `_open_socket()` retries with `gc.collect()`.
+  If it still fails, free RAM by booting from flash (see above).
 - **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
 - **WiFi fails** → press **K** on the failure screen to re-enter credentials.
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program
