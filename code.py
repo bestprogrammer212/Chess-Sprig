@@ -10,7 +10,7 @@
 # edit main_src.py, then repack on the PC (chunks split at top-level statements,
 # ~3KB raw each) and overwrite payload.a85 with one a85(zlib(chunk)) per line.
 # On the Sprig itself you can unpack with the built-in DEC85, e.g. in the REPL:
-#   exec(open('/code.py').read().split('try:')[0]); open('/main_src.py','w').write('\n'.join(zlib.decompress(DEC85(l.strip())).decode() for l in open('/payload.a85') if l.strip()))
+#   exec(open('/code.py').read().split('\ntry:')[0]); open('/main_src.py','w').write('\n'.join(zlib.decompress(DEC85(l.strip())).decode() for l in open('/payload.a85') if l.strip()))
 TOKEN = 'lip_YOUR_TOKEN_HERE'   # <-- your token here
 import zlib, gc
 def DEC85(s):

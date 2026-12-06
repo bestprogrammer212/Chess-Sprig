@@ -420,12 +420,12 @@ def _radio_warmup():
 		for I in range(10):
 			time.sleep(.5)
 			if wifi.radio.enabled:break
-		time.sleep(5.)
+		time.sleep(2.)
 		print('wifi: radio enabled:',wifi.radio.enabled)
 	except Exception as C:print('wifi: radio enable error:',C)
 def _radio_reset():
 	try:
-		wifi.radio.enabled=_D;time.sleep(1.)
+		wifi.radio.enabled=_D;time.sleep(2.);gc.collect()
 	except Exception:0
 	_radio_warmup()
 def _scan_ap(ssid):
@@ -474,38 +474,32 @@ def connect_wifi(ssid,password):
 	G='wifi connect error (attempt %d):';B=password;A=ssid;print('wifi: connecting to %r (pw len %d) ...'%(A,len(B)))
 	_radio_warmup()
 	E=_A
-	for D in range(6):
+	for D in range(10):
 		if wifi_connected():break
 		if D>=1:_radio_reset()
+		# re-scan on every retry so channel/bssid are fresh (mesh/repeater APs)
+		if D>=1:
+			APS=_scan_ap_all(A);_APS=APS
+			print('wifi: scan -> %d AP(s) for %r'%(len(APS),A))
 		print('wifi: attempt',D+1)
+		RAISED=_D
 		try:
 			if D==0:wifi.radio.connect(A,B,timeout=30)
-			elif D==1:
-				APS=_scan_ap_all(A);_APS=APS
-				print('wifi: scan -> %d AP(s) for %r'%(len(APS),A))
-				if APS:
-					CH,BS=APS[0]
-					print('wifi: scan -> channel',CH,'bssid',BS)
-					try:wifi.radio.connect(A,B,timeout=30,channel=CH,bssid=BS)
-					except TypeError:wifi.radio.connect(A,B,timeout=30)
-				else:wifi.radio.connect(A,B,timeout=30)
-			elif D==2:wifi.radio.connect(A,B)
 			else:
-				# try the other BSSIDs of the (mesh) AP on later attempts
+				# pin a scanned (channel,bssid), rotating through mesh BSSIDs
 				APS=_APS
 				if APS:
 					CH,BS=APS[D%len(APS)]
 					print('wifi: attempt bssid',BS,'channel',CH)
 					try:wifi.radio.connect(A,B,timeout=30,channel=CH,bssid=BS)
 					except TypeError:wifi.radio.connect(A,B,timeout=30)
-				else:
-					try:wifi.radio.connect_to_ap(A,B)
-					except AttributeError:wifi.radio.connect(A,B,timeout=30)
+				else:wifi.radio.connect(A,B,timeout=30)
 		except TypeError:
 			try:wifi.radio.connect(A,B)
-			except Exception as C:E=C;print(G%(D+1),C)
-		except Exception as C:E=C;print(G%(D+1),C)
-		H=time.monotonic();F=.0;PW=60+15*D
+			except Exception as C:E=C;RAISED=_B;print(G%(D+1),C)
+		except Exception as C:E=C;RAISED=_B;print(G%(D+1),C)
+		# if connect() already raised, the driver gave up -> poll only briefly
+		H=time.monotonic();F=.0;PW=(2 if RAISED else 40)+10*D
 		while not wifi_connected()and time.monotonic()-H<PW:
 			time.sleep(.5)
 			if time.monotonic()-F>5:
@@ -582,20 +576,38 @@ def _doh(host):
 				if an.get('type')==1:return(an['data'],443)
 	raise OSError(-2,'doh: no A record for '+host)
 def _open_socket(timeout):
+	global SCRATCH
 	gc.collect()
+	if SCRATCH is not _A and 0<_memfree()<98304:
+		# heap is fragmented after WiFi (observed ~73KB free before login):
+		# give the TLS handshake room up front instead of retrying into MemoryError
+		print('net: low heap',_memfree(),'- drop body buffer before TLS')
+		SCRATCH=_A;gc.collect()
 	print('net: getaddrinfo',HOST)
 	C=_A
-	for _try in range(3):
-		try:C=POOL.getaddrinfo(HOST,443,POOL.AF_INET,POOL.SOCK_STREAM)[0][-1];break
-		except OSError as E:
-			print('net: dns failed:',E,'dns:',getattr(wifi.radio,'dns',None))
-			if _try==1:
-				try:wifi.radio.dns=('1.1.1.1',);print('net: switched dns to 1.1.1.1')
-				except Exception as E2:print('net: dns switch failed:',E2)
-			if _try==2:
-				try:wifi.radio.dns=('8.8.8.8',);print('net: switched dns to 8.8.8.8')
-				except Exception as E2:print('net: dns switch failed:',E2)
-			gc.collect();time.sleep(1+_try*2)
+	# resolver order: current (DHCP) resolver first, then public resolvers;
+	# each tried twice because the DHCP resolver flakes with -2 but works again later
+	_cur=getattr(wifi.radio,'dns',None)
+	_srvs=[]
+	if _cur:
+		try:_srvs.append(tuple(str(x)for x in _cur))
+		except Exception:
+			try:_srvs.append((str(_cur),))
+			except Exception:0
+	for _s in('1.1.1.1','8.8.8.8','9.9.9.9'):
+		if(_s,)not in _srvs:_srvs.append((_s,))
+	for _i,_srv in enumerate(_srvs):
+		for _try in range(2):
+			try:
+				try:wifi.radio.dns=_srv
+				except Exception:0
+				gc.collect()
+				C=POOL.getaddrinfo(HOST,443,POOL.AF_INET,POOL.SOCK_STREAM)[0][-1]
+				print('net: dns ok via',_srv);break
+			except OSError as E:
+				print('net: dns failed:',E,'server:',_srv,'try',_try)
+				gc.collect();time.sleep(1+_i+_try)
+		if C is not _A:break
 	if C is _A:
 		# Some Pico W/router DNS combinations return -2 even though IP traffic works.
 		# Avoid the memory-heavy DoH/TLS fallback and use Cloudflare's current Lichess edge IP.
@@ -622,6 +634,7 @@ def _open_socket(timeout):
 			try:
 				if A is not _A:A.close()
 			except Exception:0
+			if SCRATCH is not _A:SCRATCH=_A;print('net: dropping body buffer for TLS retry')
 			gc.collect();gc.collect()
 			if ct==3:raise
 			time.sleep(.5+ct*.5)
@@ -634,7 +647,7 @@ def _open_socket(timeout):
 				if A is not _A:A.close()
 			except Exception:0
 			gc.collect()
-			if E.errno not in(113,119,110):raise
+			if E.errno not in(113,119,110,9,116,-32640):raise  # 9=EBADF, 116=ETIMEDOUT, -32640=TLS HW accel: retry
 			time.sleep(2)
 	raise OSError(113,'connect failed after retries')
 
@@ -753,7 +766,10 @@ class Reader:
 		E=C.get('content-length')
 		if E:
 			n=int(E)
-			while len(A.buf)-A.off<n:A.fill()
+			while len(A.buf)-A.off<n:
+				try:A.fill()
+				except MemoryError:
+					gc.collect();A._compact();A.fill()
 			A.buf[:A.off]=b'';A.buf[n:]=b'';A.off=0
 			B=A.buf;A.buf=SCRATCH;return B
 		return A.read_all(time.monotonic()+timeout)
@@ -764,7 +780,7 @@ def _dbg_exc(B):
 		except TypeError:traceback.print_exc()
 	except Exception:0
 	print('EXC',type(B).__name__,'errno=',getattr(B,'errno',_A),'repr=',repr(B))
-def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
+def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D,_retry=_B):
 	global SCRATCH
 	F=timeout;A=body;throttle();gc.collect()
 	E=[method+_b+path+' HTTP/1.1','Host: '+HOST,'User-Agent: sprig-lichess/1.0','Authorization: Bearer '+TOKEN,'Accept: '+accept,'Connection: close']
@@ -773,7 +789,11 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
 		E.append('Content-Type: '+(ctype or _A7));E.append('Content-Length: '+str(len(A)))
 	REQ=('\r\n'.join(E)+'\r\n\r\n').encode()
 	if A:REQ+=A
-	_scratch()  # allocate the body buffer BEFORE the TLS handshake fragments the heap
+	# pre-alloc the body buffer only when the heap can afford 8KB through the
+	# TLS handshake; on a tight/fragmented heap _open_socket drops it and
+	# Reader re-allocs it lazily after the handshake
+	gc.collect()
+	if _memfree()>=98304:_scratch()
 	try:B=_open_socket(F)
 	except MemoryError:
 		# the handshake needs a bigger contiguous block than the body buffer
@@ -781,7 +801,7 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
 		print('net: MemoryError on socket, free=',_memfree(),'- drop body buffer and retry')
 		SCRATCH=_A;gc.collect();time.sleep(1);gc.collect()
 		B=_open_socket(F)
-		_scratch()
+	gc.collect();_scratch()  # rebuild body buffer: the handshake has freed its big blocks
 	try:
 		_snd(B,REQ)
 		C=Reader(B);J=C.line();G=J.split(_b);H=int(G[1])if len(G)>1 else 0;D={}
@@ -795,6 +815,15 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D):
 		except Exception:0
 		gc.collect()
 		return H,D,M
+	except OSError as E:
+		try:B.close()
+		except Exception:0
+		gc.collect()
+		if _retry and getattr(E,'errno',_A) in(141,104,32,113):
+			# EPIPE/ECONNRESET/ETIMEDOUT right after connect: one full retry
+			print('net: OSError',E.errno,'on send/read - one full retry')
+			return request(method,path,body=body,accept=accept,ctype=ctype,timeout=timeout,stream=stream,_retry=_D)
+		raise
 	except Exception:
 		try:B.close()
 		except Exception:0
@@ -1861,9 +1890,11 @@ def _set_rtc():
 		s=POOL.socket(POOL.AF_INET,POOL.SOCK_DGRAM);s.settimeout(5)
 		pkt=bytearray(48);pkt[0]=0x1B
 		s.sendto(bytes(pkt),('216.239.35.0',123))
-		data,_=s.recvfrom(48)
+		try:data=s.recvfrom(48)[0] if hasattr(s,'recvfrom') else s.recv(48)
+		except Exception:data=_A
 		try:s.close()
 		except Exception:0
+		if data is _A:raise OSError('ntp recv failed')
 		secs=int.from_bytes(data[40:44],'big')-2208988800
 		r=rtc.RTC();r.datetime=time.gmtime(secs)
 		print('rtc set via NTP:',r.datetime)

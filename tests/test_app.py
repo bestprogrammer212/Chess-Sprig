@@ -16,7 +16,9 @@ class PayloadSyncTests(unittest.TestCase):
             lines = [l.strip() for l in f if l.strip()]
         unpacked = b'\n'.join(zlib.decompress(base64.a85decode(l)) for l in lines)
         with open(os.path.join(ROOT, 'main_src.py'), 'rb') as f:
-            src = f.read()
+            # autocrlf checkouts store CRLF on disk; the git blob (and the
+            # payload packed from it) is LF — normalize before comparing
+            src = f.read().replace(b'\r\n', b'\n')
         self.assertEqual(unpacked, src)
 
     def test_every_chunk_compiles(self):

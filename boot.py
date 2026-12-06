@@ -36,6 +36,10 @@ try:
 except Exception:
     pass
 try:
+    spi.deinit()
+except Exception:
+    pass
+try:
     displayio.release_displays()
 except Exception:
     pass
