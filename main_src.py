@@ -126,7 +126,7 @@ C_BLUE=11
 C_BOX=13
 PALETTE_HEX={5:0,1:16316664,2:11579568,3:2302762,4:5921382,6:15658706,7:7771734,8:16184937,9:12241476,10:14174280,11:8500812,12:14701138,13:2499617,14:16777215,15:10132122}
 def _px(x,y,c):
-	if 0<=x<160 and 0<=y<128:BMP[y*160+x]=c
+	if BMP is not _A and 0<=x<160 and 0<=y<128:BMP[y*160+x]=c
 def _rect(x,y,w,h,c):
 	for j in range(y,y+h):
 		for i in range(x,x+w):_px(i,j,c)
@@ -293,9 +293,16 @@ def release_display_for_tls():
 	DISP=_A;GRP=_A;BMP=_A;gc.collect()
 
 def refresh():
+	if BMP is _A:
+		try:init_display()
+		except Exception:return
 	try:DISP.refresh()
 	except Exception:0
-def fill_screen(c):BMP.fill(c)
+def fill_screen(c):
+	if BMP is _A:
+		try:init_display()
+		except Exception:return
+	BMP.fill(c)
 class Txt:
 	def __init__(A,x,y,color=C_TEXT,text=''):B=color;A.l=label.Label(terminalio.FONT,text=text,color=PALETTE_HEX.get(B,B),x=x,y=y);GRP.append(A.l);A.dirty=_B
 	def set(A,s):
@@ -688,7 +695,11 @@ def _open_socket(timeout):
 				except Exception:0
 				BMP=_A;GRP=_A;DISP=_A;print('net: released display bitmap for TLS retry')
 			gc.collect();gc.collect()
-			if ct==3:raise
+			if ct==3:
+				if BMP is _A:
+					try:init_display()
+					except Exception:pass
+				raise
 			time.sleep(.5+ct*.5)
 		except OSError as E:
 			print('net: connect/TLS failed:',E)
@@ -731,7 +742,7 @@ def _rcv(s,n):
 	except Exception:0
 	raise AttributeError('socket has no recv/read/recv_into')
 SCRATCH=_A  # HTTP body buffer (8KB); allocated by _scratch() while the heap is still compact
-TLSRES=_A   # pinned contiguous reserve, pinned by _repin() in main() after streaming; freed only during TLS handshakes
+TLSRES=globals().get('TLSRES',_A)   # may be pre-pinned by code.py before streaming; freed only during TLS handshakes
 def _memfree():
 	try:return gc.mem_free()
 	except Exception:return-1
