@@ -108,27 +108,37 @@ try:
     _wifi_preconnect()
 except Exception:
     pass
-# TLS-Reserve pinnen, solange der Heap nach dem Streaming noch kompakt ist;
-# _open_socket() im Payload gibt sie vor jedem Handshake frei und pinnt danach neu.
-try:
-    TLSRES=bytearray(49152)
-except MemoryError:
+
+def _pin(n):
+    global TLSRES
     try:
-        TLSRES=bytearray(49152)
+        TLSRES=bytearray(n); return True
     except MemoryError:
-        try:
-            TLSRES=bytearray(32768)
-        except MemoryError:
-            TLSRES=None
-try:print('tls reserve:',len(TLSRES) if TLSRES else 0,'free',gc.mem_free())
-except Exception:pass
+        return False
+
+def _largest_block():
+    for n in (131072,98304,65536,49152,32768,24576,16384,8192):
+        if _pin(n):
+            TLSRES=None; gc.collect(); return n
+    return 0
+
+# Fresh (hard-reset) boot: heap is one big block -> pin the TLS reserve BEFORE
+# streaming so later handshakes have a contiguous block; the payload then
+# streams into the remaining ~110KB. On a fragmented soft-reset boot there is
+# no big block anyway -> stream first (uses the shrapnel), pin after.
+_big = _largest_block() >= 120000
+if _big:
+    for _n in (49152,32768,24576,16384):
+        if _pin(_n): break
+    try: print('tls reserve (pre):', len(TLSRES) if TLSRES else 0, 'free', gc.mem_free())
+    except Exception: pass
 
 try:
     _stream_payload()
     print('payload loaded OK')
 except MemoryError:
     gc.collect()
-    TLSRES=None;gc.collect()   # drop reserve so payload fits
+    TLSRES=None; gc.collect()   # drop reserve so the payload fits
     try:
         _stream_payload()
         print('payload loaded OK (retry)')
@@ -144,11 +154,9 @@ except Exception as _e:
     print('BOOT: payload exec failed:', _e)
     _show_boot_error(_e)
 
-# Reserve nach dem Streaming nochmal (kleiner) versuchen, falls sie fürs Streaming weichen musste
-if globals().get('TLSRES',1) is None:
+# soft-reset boot (or reserve dropped): pin whatever fits after streaming
+if globals().get('TLSRES', None) is None:
     for _n in (32768,24576,16384,8192):
-        try:
-            TLSRES=bytearray(_n);break
-        except MemoryError:pass
-    try:print('tls reserve (post):',len(TLSRES) if TLSRES else 0,'free',gc.mem_free())
-    except Exception:pass
+        if _pin(_n): break
+    try: print('tls reserve (post):', len(TLSRES) if TLSRES else 0, 'free', gc.mem_free())
+    except Exception: pass
