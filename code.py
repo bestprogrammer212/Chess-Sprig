@@ -35,19 +35,45 @@ try:
     del _dio
 except Exception:
     PRE_BMP=None
-try:
+# Pin a contiguous reserve BEFORE payload streaming fragments the heap.
+# _open_socket frees it (TLSRES) while a TLS handshake runs, then re-pins it.
+# If streaming OOMs with a big pin (soft-reset heap is tight), retry smaller.
+def _stream_payload():
     __lf = open('/payload.a85', 'r')   # unique name: payload exec may clobber _f/_line/SRC
-    for __line in __lf:
-        __line = __line.strip()
-        if not __line:
-            continue
-        SRC = zlib.decompress(DEC85(__line))
-        exec(SRC, globals())
-        del SRC
-        gc.collect()
-    try: __lf.close()
-    except Exception: pass
-    print('payload loaded OK')
+    try:
+        for __line in __lf:
+            __line = __line.strip()
+            if not __line:
+                continue
+            SRC = zlib.decompress(DEC85(__line))
+            exec(SRC, globals())
+            del SRC
+            gc.collect()
+    finally:
+        try: __lf.close()
+        except Exception: pass
+
+PRE_TLS = None
+try:
+    # __-Namen: das Payload darf _n/_f/_line/SRC nicht ueberschreiben
+    for __sz in (49152, 32768, 24576, 16384, 0):
+        if __sz:
+            try:
+                PRE_TLS = bytearray(__sz)
+            except MemoryError:
+                PRE_TLS = None
+                continue
+        print('PRE_TLS pinned:', __sz or 'none')
+        try:
+            _stream_payload()
+            print('payload loaded OK (PRE_TLS=%s)' % (__sz or 'none'))
+            break
+        except MemoryError:
+            print('payload MemoryError with PRE_TLS=%s, retrying smaller' % __sz)
+            PRE_TLS = None
+            gc.collect()
+    else:
+        print('BOOT: payload exec failed: MemoryError (no pin size worked)')
 except Exception as _e:
     try:
         import traceback

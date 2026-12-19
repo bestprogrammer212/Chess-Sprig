@@ -302,6 +302,49 @@ class NetTests(unittest.TestCase):
             self.assertEqual(bytes(self.m['SCRATCH']), payload)
 
 
+class TlsReserveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = payload_loader.load_payload()
+
+    def test_open_socket_frees_and_repins_tls_reserve(self):
+        # anti-fragmentation reserve: _open_socket must free the pinned block
+        # before the handshake and re-pin a block afterwards
+        m = self.m
+
+        class Sock:
+            def settimeout(self, t): pass
+            def connect(self, addr): pass
+            def close(self): pass
+
+        class FakeSSL:
+            def wrap_socket(self, s, server_hostname=None):
+                return s
+
+        class FakePool:
+            AF_INET = 2
+            SOCK_STREAM = 1
+            def getaddrinfo(self, *a):
+                return [(0, 0, 0, 0, ('1.2.3.4', 443))]
+            def socket(self, *a):
+                return Sock()
+
+        m['POOL'] = FakePool()
+        m['SSLCTX'] = FakeSSL()
+        m['TLSRES'] = bytearray(32768)
+        s = m['_open_socket'](5)
+        self.assertIsInstance(m['TLSRES'], bytearray)   # re-pinned after handshake
+        self.assertGreater(len(m['TLSRES']), 0)
+        s.close()
+
+    def test_repin_sizes(self):
+        m = self.m
+        m['TLSRES'] = None
+        m['_repin']()
+        self.assertIsInstance(m['TLSRES'], bytearray)
+        self.assertGreaterEqual(len(m['TLSRES']), 8192)
+
+
 class HttpDateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

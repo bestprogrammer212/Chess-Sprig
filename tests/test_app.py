@@ -152,6 +152,22 @@ class AppTests(unittest.TestCase):
         bv.select(m['name_sq']('g1'))
         self.assertTrue(bv.dots)
 
+    def test_gts_root_is_real_root(self):
+        # Regression: GTS_ROOT_R4 war einmal versehentlich das WE1-Zwischenzertifikat
+        # (subject != issuer) -> TLS Verify "unable to get local issuer" auf dem Geraet
+        import ssl, tempfile, os
+        m = self.m
+        pem = m['GTS_ROOT_R4'] + '\n'
+        with tempfile.NamedTemporaryFile('w', suffix='.pem', delete=False) as f:
+            f.write(pem)
+            path = f.name
+        try:
+            d = ssl._ssl._test_decode_cert(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(d['subject'], d['issuer'])          # self-signed root
+        self.assertIn('GTS Root R4', str(d['subject']))
+
     def test_api_endpoints_current(self):
         # /api/account/me gibt bei lichess 404 - korrekt ist /api/account
         m = self.m
