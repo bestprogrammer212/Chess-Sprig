@@ -69,6 +69,8 @@ class AppTests(unittest.TestCase):
         m = self.m
         m['board'].DISPLAY = mock_hardware.adafruit_st7735r.ST7735R()
         m['SCRATCH'] = bytearray(8192)
+        m['BMP'] = None
+        m['GRP'] = None
         try:
             m['init_display']()
         finally:
@@ -82,6 +84,8 @@ class AppTests(unittest.TestCase):
         m = self.m
         m['board'].DISPLAY = mock_hardware.adafruit_st7735r.ST7735R()
         m['SCRATCH'] = bytearray(8192)
+        m['BMP'] = None
+        m['GRP'] = None
         real = mock_hardware.displayio.Bitmap
         seen = {'n': 0}
         def flaky(w, h, n):
@@ -147,6 +151,15 @@ class AppTests(unittest.TestCase):
         bv.redraw()
         bv.select(m['name_sq']('g1'))
         self.assertTrue(bv.dots)
+
+    def test_api_endpoints_current(self):
+        # /api/account/me gibt bei lichess 404 - korrekt ist /api/account
+        m = self.m
+        self.assertEqual(m['_Ac'], '/api/account')
+        # explorer.lichess.ovh hat ein Let's-Encrypt-Zert -> ISRG Root X1 muss geladen werden
+        self.assertIn('ISRG_ROOT_X1', m)
+        self.assertIn('BEGIN CERTIFICATE', m['ISRG_ROOT_X1'])
+        self.assertIn('END CERTIFICATE', m['ISRG_ROOT_X1'])
 
     def test_input_edges(self):
         inp = self.m['Input']()

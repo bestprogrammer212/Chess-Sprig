@@ -158,6 +158,15 @@ Content-Length / until-close, including split `recv()` calls), NDJSON, query enc
   If it still fails, free RAM by booting from flash (see above).
 - **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
 - **WiFi fails** → press **K** on the failure screen to re-enter credentials.
+- **Uploading files**: copy `code.py` + `payload.a85` with Explorer/`copy` (or PowerShell with
+  `UTF8Encoding($false)`) — **never with a UTF-8 BOM** (`[System.Text.Encoding]::UTF8` in Windows
+  PowerShell 5.1 adds one, and CircuitPython dies with `NameError: name '﻿'` on line 1).
+  After saving files over USB, reset the board (the auto-reload soft reset can leave the WiFi radio
+  in a state where the first connect attempt fails with "Unknown failure 1"; the retry loop with
+  radio reset recovers it).
+- **TLS `CERT_VERIFY_FAILED` on login** → the RTC was wrong (NTP over UDP/123 is often blocked;
+  the code falls back to the HTTP `Date:` header over TCP/80). Certificates have a `notBefore`, so a
+  stale clock breaks verification.
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program
   does not hard-crash.
 - The SD card is intentionally unused (SPI0 is shared with the display).

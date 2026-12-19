@@ -1,4 +1,5 @@
 """HTTP body / NDJSON / query-encoding tests (pure logic, fake sockets)."""
+import time
 import unittest
 
 import payload_loader
@@ -299,6 +300,46 @@ class NetTests(unittest.TestCase):
             resp = (b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(payload)) + payload
             self.assertEqual(self._body(resp), payload)
             self.assertEqual(bytes(self.m['SCRATCH']), payload)
+
+
+class HttpDateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = payload_loader.load_payload()
+
+    def test_http_date_epoch(self):
+        import calendar
+        m = self.m
+        resp = (b'HTTP/1.1 404 Not Found\r\n'
+                b'Date: Fri, 19 Dec 2026 13:45:20 GMT\r\n'
+                b'Content-Length: 0\r\n\r\n')
+        want = calendar.timegm((2026, 12, 19, 13, 45, 20, 0, 0, 0))
+        self.assertEqual(m['_http_date_epoch'](resp), want)
+        # lowercase header name, no trailing CRLF
+        resp2 = b'HTTP/1.0 200 OK\r\ndate: Mon, 01 Jan 2024 00:00:01 GMT'
+        self.assertEqual(m['_http_date_epoch'](resp2), calendar.timegm((2024, 1, 1, 0, 0, 1, 0, 0, 0)))
+        # no Date header -> None
+        self.assertIsNone(m['_http_date_epoch'](b'HTTP/1.1 200 OK\r\n\r\n'))
+
+    def test_gmtime(self):
+        # CircuitPython hat kein time.gmtime - eigener Helfer, gegen calendar vergleichen
+        import calendar
+        m = self.m
+        for epoch in (0, 1767225600, 1789999999, 951782400):  # 1970, 2026-01-01, 2026-12-19 ~, 2000-02-29
+            st = m['_gmtime'](epoch)
+            want = time.gmtime(epoch)
+            self.assertEqual((st.tm_year, st.tm_mon, st.tm_mday, st.tm_hour, st.tm_min, st.tm_sec),
+                             (want.tm_year, want.tm_mon, want.tm_mday, want.tm_hour, want.tm_min, want.tm_sec),
+                             epoch)
+
+    def test_epoch(self):
+        import calendar
+        m = self.m
+        self.assertEqual(m['_epoch'](1970, 1, 1, 0, 0, 0), 0)
+        self.assertEqual(m['_epoch'](2026, 12, 19, 13, 45, 20),
+                         calendar.timegm((2026, 12, 19, 13, 45, 20, 0, 0, 0)))
+        self.assertEqual(m['_epoch'](2000, 2, 29, 12, 0, 0),
+                         calendar.timegm((2000, 2, 29, 12, 0, 0, 0, 0, 0)))
 
 
 if __name__ == '__main__':

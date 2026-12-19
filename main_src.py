@@ -1,7 +1,7 @@
 # main.py - standalone Lichess client for Hack Club Sprig (RP2040 Pico W).
 # TOKEN below = Lichess PAT (https://lichess.org/account/oauth/token, scope board:play).
 # WiFi is set up on-device on first boot -> /wifi.json. Libs: adafruit_st7735r, adafruit_display_text.
-_Ac='/api/account/me'
+_Ac='/api/account'   # /api/account/me gibt 404 - korrekt ist /api/account
 _Ab='classical'
 _Aa='Next puzzle'
 _AZ='initialFen'
@@ -95,6 +95,7 @@ _A=None
 
 HOST='lichess.org'
 GTS_ROOT_R4='-----BEGIN CERTIFICATE-----\nMIICnzCCAiWgAwIBAgIQf/MZd5csIkp2FV0TttaF4zAKBggqhkjOPQQDAzBHMQsw\nCQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEU\nMBIGA1UEAxMLR1RTIFJvb3QgUjQwHhcNMjMxMjEzMDkwMDAwWhcNMjkwMjIwMTQw\nMDAwWjA7MQswCQYDVQQGEwJVUzEeMBwGA1UEChMVR29vZ2xlIFRydXN0IFNlcnZp\nY2VzMQwwCgYDVQQDEwNXRTEwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARvzTr+\nZ1dHTCEDhUDCR127WEcPQMFcF4XGGTfn1XzthkubgdnXGhOlCgP4mMTG6J7/EFmP\nLCaY9eYmJbsPAvpWo4H+MIH7MA4GA1UdDwEB/wQEAwIBhjAdBgNVHSUEFjAUBggr\nBgEFBQcDAQYIKwYBBQUHAwIwEgYDVR0TAQH/BAgwBgEB/wIBADAdBgNVHQ4EFgQU\nkHeSNWfE/6jMqeZ72YB5e8yT+TgwHwYDVR0jBBgwFoAUgEzW63T/STaj1dj8tT7F\navCUHYwwNAYIKwYBBQUHAQEEKDAmMCQGCCsGAQUFBzAChhhodHRwOi8vaS5wa2ku\nZ29vZy9yNC5jcnQwKwYDVR0fBCQwIjAgoB6gHIYaaHR0cDovL2MucGtpLmdvb2cv\nci9yNC5jcmwwEwYDVR0gBAwwCjAIBgZngQwBAgEwCgYIKoZIzj0EAwMDaAAwZQIx\nAOcCq1HW90OVznX+0RGU1cxAQXomvtgM8zItPZCuFQ8jSBJSjz5keROv9aYsAm5V\nsQIwJonMaAFi54mrfhfoFNZEfuNMSQ6/bIBiNLiyoX46FohQvKeIoJ99cx7sUkFN\n7uJW\n-----END CERTIFICATE-----'
+ISRG_ROOT_X1='-----BEGIN CERTIFICATE-----\nMIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw\nTzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh\ncmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4\nWhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJu\nZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY\nMTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygc\nh77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF+\n0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX6U\nA5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sW\nT8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyH\nB5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UC\nB5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUv\nKBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWn\nOlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xDk3SzynTn\njh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaHWBfEbwrbw\nqHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ13hef4Y53CI\nrU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNV\nHRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkq\nhkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZL\nubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ\n3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KK\nNFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5\nORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdNbOhdjsnvzqvHu7Ur\nTkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+Nxe5AW0wdeRlN8NwdC\njNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1NbdWhscdCb+ZAJzVc\noyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq\n4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPA\nmRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57d\nemyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=\n-----END CERTIFICATE-----'
 STARTPOS='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 import time,json,gc
 try:import board,busio,displayio,digitalio,terminalio,socketpool,ssl;from adafruit_st7735r import ST7735R;from adafruit_display_text import label;CIRCUITPY=_B
@@ -266,7 +267,14 @@ def _init_display_hw():
 	except Exception:0
 	try:DISP.brightness=1.
 	except Exception:0
-	BMP=displayio.Bitmap(160,128,16);D=displayio.Palette(16)
+	if BMP is _A:
+		B=globals().get('PRE_BMP',_A)
+		if B is not _A:
+			BMP=B
+			try:del globals()['PRE_BMP']
+			except Exception:0
+		else:BMP=displayio.Bitmap(160,128,16)
+	D=displayio.Palette(16)
 	for(F,G)in PALETTE_HEX.items():D[F]=G
 	GRP=displayio.Group();GRP.append(displayio.TileGrid(BMP,pixel_shader=D))
 	try:DISP.root_group=GRP
@@ -274,13 +282,15 @@ def _init_display_hw():
 	return DISP
 
 def release_display_for_tls():
-	global DISP,BMP,GRP
+	global DISP,GRP
 	try:
 		if DISP is not _A:DISP.root_group=_A
 	except Exception:0
 	try:displayio.release_displays()
 	except Exception:0
-	DISP=_A;BMP=_A;GRP=_A;gc.collect()
+	# keep BMP allocated across the TLS phase: re-allocating 10KB on the
+	# fragmented post-WiFi heap is exactly what used to raise MemoryError
+	DISP=_A;GRP=_A;gc.collect()
 
 def refresh():
 	try:DISP.refresh()
@@ -426,7 +436,7 @@ def _radio_warmup():
 	except Exception as C:print('wifi: radio enable error:',C)
 def _radio_reset():
 	try:
-		wifi.radio.enabled=_D;time.sleep(2.);gc.collect()
+		wifi.radio.enabled=_D;time.sleep(3.);gc.collect()
 	except Exception:0
 	_radio_warmup()
 def _scan_ap(ssid):
@@ -613,7 +623,8 @@ def _open_socket(timeout):
 		# Some Pico W/router DNS combinations return -2 even though IP traffic works.
 		# Avoid the memory-heavy DoH/TLS fallback and use Cloudflare's current Lichess edge IP.
 		print('net: DNS unavailable; using IP fallback with SNI')
-		C=('104.20.23.26',443)
+		C={'lichess.org':('104.20.23.26',443),'explorer.lichess.ovh':('104.26.2.101',443)}.get(HOST)
+		if C is _A:raise OSError(-2,'dns failed for '+HOST)
 	print('net: addr',C)
 	for ct in range(4):
 		A=_A;B=_A
@@ -1753,20 +1764,25 @@ def openings_screen():
 	explorer_screen(A)
 
 def explorer_screen(moves):
+	global HOST
 	K='uci';J='san';G=moves;F='draws'
 	if not G:return
 	I=','.join(G);C=['moves: '+_b.join(G)[-26:]]
+	# Opening-Explorer liegt nicht mehr auf lichess.org (/api/masters -> 404),
+	# sondern auf explorer.lichess.ovh (Let's-Encrypt-Zert -> ISRG Root X1 noetig)
+	_H0=HOST;HOST='explorer.lichess.ovh'
 	try:
-		B=api_get('/api/masters?play=%s&moves=8'%qe(I));D=B.get(_AM)or{}
+		B=api_get('/masters?play=%s&moves=8'%qe(I));D=B.get(_AM)or{}
 		if D:C.append(_AC%(D.get('eco',''),(D.get(_S)or'')[:20]))
 		L=B.get(_Q,0)+B.get(F,0)+B.get(_W,0);C.append('games %d'%L);C.append('W%s D%s B%s'%(B.get(_Q,0),B.get(F,0),B.get(_W,0)))
 		for A in(B.get(_e)or[])[:8]:E=A.get(_Q,0)+A.get(F,0)+A.get(_W,0);H=100*A.get(_Q,0)//E if E else 0;C.append('%s %s%% w%d'%(A.get(J,A.get(K,_H)),H,E))
 	except ApiError as M:C.append('masters err %s'%M.code)
 	try:
-		B=api_get('/api/lichess?play=%s&moves=8'%qe(I));D=B.get(_AM)or{}
+		B=api_get('/lichess?play=%s&moves=8'%qe(I));D=B.get(_AM)or{}
 		if D:C.append('L:'+(D.get(_S)or'')[:22])
 		for A in(B.get(_e)or[])[:6]:E=A.get(_Q,0)+A.get(F,0)+A.get(_W,0);H=100*A.get(_Q,0)//E if E else 0;C.append('~%s %s%%'%(A.get(J,A.get(K,_H)),H))
 	except ApiError:0
+	finally:HOST=_H0
 	info_screen(_AH,C)
 def eval_screen(fen):
 	try:I=api_get('/api/cloud-eval?fen=%s&multiPv=3'%qe(fen))
@@ -1862,13 +1878,13 @@ def _make_sslctx():
 	try:
 		proto=getattr(ssl,'PROTOCOL_TLS_CLIENT',getattr(ssl,'PROTOCOL_TLS',0))
 		ctx=ssl.SSLContext(proto)
-		try:ctx.load_verify_locations(cadata=GTS_ROOT_R4);print('ssl: GTS Root R4 only')
+		try:ctx.load_verify_locations(cadata=GTS_ROOT_R4+'\\n'+ISRG_ROOT_X1);print('ssl: GTS R4 + ISRG X1 roots')
 		except Exception as E:print('ssl: CA load on ctx failed:',E)
 		return ctx
 	except Exception as E:print('ssl: SSLContext(proto) failed:',E)
 	try:
 		ctx=ssl.create_default_context()
-		try:ctx.load_verify_locations(cadata=GTS_ROOT_R4);print('ssl: bundled GTS Root R4 loaded')
+		try:ctx.load_verify_locations(cadata=GTS_ROOT_R4+'\\n'+ISRG_ROOT_X1);print('ssl: bundled GTS R4 + ISRG X1 loaded')
 		except Exception as E:print('ssl: bundled CA unavailable:',E)
 		print('ssl: default context ready');return ctx
 	except Exception as E:print('ssl: default context failed:',E)
@@ -1879,6 +1895,41 @@ def _make_sslctx():
 		print('ssl: bare context, no CA bundle (verify will fail)')
 		return ctx
 	except Exception as E:print('ssl: bare ctx failed:',E);return _A
+def _gmtime(secs):
+	# UTC struct_time aus Epoch-Sekunden (CircuitPython hat kein time.gmtime)
+	d=secs//86400;rem=secs%86400
+	z=d+719468
+	era=(z if z>=0 else z-146096)//146097
+	doe=z-era*146097
+	yoe=(doe-doe//1460+doe//36524-doe//146096)//365
+	y=yoe+era*400
+	doy=doe-(365*yoe+yoe//4-yoe//100)
+	mp=(5*doy+2)//153
+	day=doy-(153*mp+2)//5+1
+	m=mp+3 if mp<10 else mp-9
+	if m<=2:y+=1
+	return time.struct_time((y,m,day,rem//3600,rem%3600//60,rem%60,0,0,0))
+_MON={'Jan':1,'Feb':2,'Mar':3,'Apr':4,'May':5,'Jun':6,'Jul':7,'Aug':8,'Sep':9,'Oct':10,'Nov':11,'Dec':12}
+def _epoch(y,m,d,H,M,S):
+	# days-from-civil (Hinnant) -> UTC seconds since 1970-01-01
+	y-=1 if m<=2 else 0
+	era=(y if y>=0 else y-399)//400
+	yoe=y-era*400
+	doy=(153*(m-3 if m>2 else m+9)+2)//5+d-1
+	doe=yoe*365+yoe//4-yoe//100+doy
+	return(era*146097+doe-719468)*86400+H*3600+M*60+S
+def _http_date_epoch(data):
+	# parse the 'Date: Fri, 19 Dec 2026 13:45:20 GMT' header of a raw HTTP response
+	try:
+		i=data.lower().find(b'date:')
+		if i<0:return _A
+		j=data.find(b'\r\n',i)
+		v=data[i+5:j if j>=0 else len(data)].strip()
+		p=v.decode(_U,_i).replace(',',' ').split()
+		d=int(p[1]);mo=_MON.get(p[2][:3],0);y=int(p[3]);H,M,S=[int(x)for x in p[4].split(':')]
+		if not mo:return _A
+		return _epoch(y,mo,d,H,M,S)
+	except Exception:return _A
 def _set_rtc():
 	try:
 		import rtc
@@ -1886,35 +1937,60 @@ def _set_rtc():
 		print('rtc before:',r.datetime)
 		if r.datetime.tm_year>=2024:return
 	except Exception as E:print('rtc read failed:',E)
-	# NTP via UDP/123 to time.google.com (IP literal, no DNS needed)
+	# 1) NTP over UDP/123, several servers, recvfrom + recv (some networks block UDP/123)
+	for _ip in('216.239.35.0','216.239.35.4','162.159.200.1','129.6.15.28'):
+		try:
+			s=POOL.socket(POOL.AF_INET,POOL.SOCK_DGRAM);s.settimeout(4)
+			pkt=bytearray(48);pkt[0]=0x1B
+			s.sendto(bytes(pkt),(_ip,123))
+			data=_A
+			try:data=s.recvfrom(48)[0]
+			except Exception:
+				try:data=s.recv(48)
+				except Exception:0
+			try:s.close()
+			except Exception:0
+			if data and len(data)>=44:
+				secs=int.from_bytes(data[40:44],'big')-2208988800
+				r=rtc.RTC();r.datetime=_gmtime(secs)
+				print('rtc set via NTP',_ip,':',r.datetime);return
+			print('ntp: no answer from',_ip)
+		except Exception as E:print('ntp',_ip,'failed:',E)
+	# 2) HTTP Date header over plain TCP/80 (TCP works even when UDP/123 is blocked);
+	#    without a correct clock TLS cert verification fails (cert not yet valid)
+	for _ip in('1.1.1.1','8.8.8.8','216.239.35.0'):
+		try:
+			s=POOL.socket(POOL.AF_INET,POOL.SOCK_STREAM);s.settimeout(6)
+			s.connect((_ip,80))
+			_snd(s,('GET / HTTP/1.0\r\nHost: %s\r\n\r\n'%_ip).encode())
+			data=b'';T=time.monotonic()
+			while time.monotonic()-T<6 and len(data)<4096:
+				try:c=_rcv(s,256)
+				except Exception:break
+				if not c:break
+				data+=c
+			try:s.close()
+			except Exception:0
+			e=_http_date_epoch(data)
+			if e is not _A:
+				r=rtc.RTC();r.datetime=_gmtime(e)
+				print('rtc set via HTTP Date from',_ip,':',r.datetime);return
+			print('http: no Date header from',_ip)
+		except Exception as E:print('http time',_ip,'failed:',E)
+	# 3) last resort: fixed date (better than 2000, but short-lived certs may be not-yet-valid)
 	try:
 		import rtc
-		s=POOL.socket(POOL.AF_INET,POOL.SOCK_DGRAM);s.settimeout(5)
-		pkt=bytearray(48);pkt[0]=0x1B
-		s.sendto(bytes(pkt),('216.239.35.0',123))
-		try:data=s.recvfrom(48)[0] if hasattr(s,'recvfrom') else s.recv(48)
-		except Exception:data=_A
-		try:s.close()
-		except Exception:0
-		if data is _A:raise OSError('ntp recv failed')
-		secs=int.from_bytes(data[40:44],'big')-2208988800
-		r=rtc.RTC();r.datetime=time.gmtime(secs)
-		print('rtc set via NTP:',r.datetime)
-		return
-	except Exception as E:print('ntp failed:',E)
-	try:
-		import rtc
-		r=rtc.RTC();r.datetime=time.struct_time((2026,12,3,12,0,0,3,337,0))
-		print('rtc set to fixed 2026-12-03:',r.datetime)
+		r=rtc.RTC();r.datetime=time.struct_time((2026,12,19,12,0,0,5,353,0))
+		print('rtc set to fixed 2026-12-19:',r.datetime)
 	except Exception as E:print('rtc fixed set failed:',E)
 def main():
-	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4;gc.collect();init_display();SND=SilentSound();INP=Input();_scratch();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
+	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4,ISRG_ROOT_X1;gc.collect();init_display();SND=SilentSound();INP=Input();_scratch();gc.collect();splash();gc.collect();wifi_setup_and_connect();gc.collect()
 	if not TOKEN or TOKEN.startswith('lip_YOUR'):
 		print('TOKEN is placeholder - edit code.py')
 		status_screen('Set TOKEN','edit code.py first',4)
 	else:
 		release_display_for_tls();gc.collect()
-		POOL=socketpool.SocketPool(wifi.radio);_set_rtc();gc.collect();SSLCTX=_make_sslctx();GTS_ROOT_R4='';gc.collect()
+		POOL=socketpool.SocketPool(wifi.radio);_set_rtc();gc.collect();SSLCTX=_make_sslctx();GTS_ROOT_R4='';ISRG_ROOT_X1='';gc.collect()
 		gc.collect();gc.collect();gc.collect();print('free heap before login:',_memfree());login_error=_A
 		try:C=api_get(_Ac);MY_NAME=C.get(_m,'me');MY_ID=str(C.get(_J,'')).lower()
 		except Exception as B:login_error=B;_dbg_exc(B);print('account/me failed:',B)

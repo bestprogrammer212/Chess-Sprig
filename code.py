@@ -27,6 +27,14 @@ def DEC85(s):
             a = a * 85 + 84
         o += bytes((a >> 24 & 255, a >> 16 & 255, a >> 8 & 255, a & 255))[:n - 1]
     return bytes(o)
+# Pre-allocate the 10KB display bitmap while the heap is still fresh at boot,
+# before payload streaming fragments it; main_src picks it up as PRE_BMP.
+try:
+    import displayio as _dio
+    PRE_BMP=_dio.Bitmap(160,128,16)
+    del _dio
+except Exception:
+    PRE_BMP=None
 try:
     __lf = open('/payload.a85', 'r')   # unique name: payload exec may clobber _f/_line/SRC
     for __line in __lf:
