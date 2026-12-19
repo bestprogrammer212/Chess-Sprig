@@ -248,7 +248,8 @@ def init_display():
 
 def _init_display_hw():
 	global DISP,BMP,GRP
-	if hasattr(board,'DISPLAY'):DISP=board.DISPLAY
+	D0=getattr(board,'DISPLAY',_A)
+	if D0 is not _A:DISP=D0
 	else:
 		A=_A
 		try:A=busio.SPI(board.GP18,board.GP19,board.GP16)
@@ -957,6 +958,7 @@ def sq(f,r):return r*8+f
 def sq_name(s):return chr(ord('a')+(s&7))+str(8-(s>>3))
 def name_sq(s):return ord(s[0])-97+(8-int(s[1]))*8
 def parse_fen(fen):
+	if fen=='startpos':fen=STARTPOS   # lichess sends initialFen:'startpos' for standard games
 	A=fen.split();F=['']*64;G=A[0].split('/')
 	for C in range(8):
 		B=0

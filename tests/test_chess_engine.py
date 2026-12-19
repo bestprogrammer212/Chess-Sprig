@@ -34,6 +34,18 @@ class ChessEngineTests(unittest.TestCase):
                 with self.subTest(position=label, depth=depth):
                     self.assertEqual(self.m['perft'](st, depth), want)
 
+    def test_parse_fen_startpos(self):
+        # lichess sends initialFen:'startpos' for standard games (gameFull, /api/games/user)
+        m = self.m
+        self.assertEqual(m['parse_fen']('startpos'), m['parse_fen'](m['STARTPOS']))
+        self.assertEqual(m['to_fen'](m['parse_fen']('startpos')), m['STARTPOS'])
+        g = m['ChessGame']('startpos')
+        self.assertEqual(len(g.legal()), 20)
+        self.assertTrue(g.push_uci('e2e4'))
+        self.assertEqual(g.fen(), 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1')
+        g.rebuild(['e2e4', 'e7e5'])
+        self.assertEqual(g.fen(), 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2')
+
     def test_fen_roundtrip(self):
         fens = [
             self.m['STARTPOS'],

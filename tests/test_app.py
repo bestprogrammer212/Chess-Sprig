@@ -125,6 +125,29 @@ class AppTests(unittest.TestCase):
         self.assertEqual(lg.status, 'resign')
         self.assertTrue(lg.result_shown)
 
+    def test_lichess_game_full_startpos(self):
+        # lichess sends initialFen:'startpos' for standard games; the board view
+        # must not crash on it (regression: ValueError in in_check)
+        m = self.m
+        m['Stream'] = lambda path, accept=None: type('S', (), {
+            'poll': lambda self: [], 'close': lambda self: None})()
+        lg = m['LiveGame']('game123')
+        lg.handle({
+            'type': 'gameFull', 'id': 'game123', 'initialFen': 'startpos',
+            'white': {'id': 'alice', 'name': 'Alice', 'rating': 1500},
+            'black': {'id': 'bob', 'name': 'Bob', 'rating': 1600},
+            'state': {'type': 'gameState', 'moves': 'e2e4 e7e5', 'wtime': 600000,
+                      'btime': 600000, 'winc': 0, 'binc': 0, 'status': 'started'},
+        })
+        self.assertEqual(lg.game.fen(),
+                         'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2')
+        bv = m['BoardView'](lg.game, 'w')
+        bv.sync_from_game()
+        bv.mark_all()
+        bv.redraw()
+        bv.select(m['name_sq']('g1'))
+        self.assertTrue(bv.dots)
+
     def test_input_edges(self):
         inp = self.m['Input']()
         self.assertEqual(sorted(inp.pins), ['A', 'D', 'I', 'J', 'K', 'L', 'S', 'W'])
