@@ -97,7 +97,7 @@ HOST='lichess.org'
 GTS_ROOT_R4='# Operating CA: Google Trust Services LLC\n# Subject: C = US, O = Google Trust Services LLC, CN = GTS Root R4\n# Issuer: C = US, O = Google Trust Services LLC, CN = GTS Root R4\n# Label: "GTS Root R4"\n# Serial: 0203E5C068EF631A9C72905052\n# MD5 Fingerprint=43:96:83:77:19:4D:76:B3:9D:65:52:E4:1D:22:A5:E8\n# SHA1 Fingerprint=77:D3:03:67:B5:E0:0C:15:F6:0C:38:61:DF:7C:E1:3B:92:46:4D:47\n# SHA256 Fingerprint=34:9D:FA:40:58:C5:E2:63:12:3B:39:8A:E7:95:57:3C:4E:13:13:C8:3F:E6:8F:93:55:6C:D5:E8:03:1B:3C:7D\n-----BEGIN CERTIFICATE-----\nMIICCTCCAY6gAwIBAgINAgPlwGjvYxqccpBQUjAKBggqhkjOPQQDAzBHMQswCQYD\nVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIG\nA1UEAxMLR1RTIFJvb3QgUjQwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAwMDAw\nWjBHMQswCQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2Vz\nIExMQzEUMBIGA1UEAxMLR1RTIFJvb3QgUjQwdjAQBgcqhkjOPQIBBgUrgQQAIgNi\nAATzdHOnaItgrkO4NcWBMHtLSZ37wWHO5t5GvWvVYRg1rkDdc/eJkTBa6zzuhXyi\nQHY7qca4R9gq55KRanPpsXI5nymfopjTX15YhmUPoYRlBtHci8nHc8iMai/lxKvR\nHYqjQjBAMA4GA1UdDwEB/wQEAwIBhjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQW\nBBSATNbrdP9JNqPV2Py1PsVq8JQdjDAKBggqhkjOPQQDAwNpADBmAjEA6ED/g94D\n9J+uHXqnLrmvT/aDHQ4thQEd0dlq7A/Cr8deVl5c1RxYIigL9zC2L7F8AjEA8GE8\np/SgguMh1YQdc4acLa/KNJvxn7kjNuK8YAOdgLOaVsjh4rsUecrNIdSUtUlD\n-----END CERTIFICATE-----'
 ISRG_ROOT_X1='-----BEGIN CERTIFICATE-----\nMIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw\nTzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh\ncmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4\nWhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJu\nZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY\nMTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygc\nh77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF+\n0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX6U\nA5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sW\nT8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyH\nB5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UC\nB5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUv\nKBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWn\nOlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xDk3SzynTn\njh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaHWBfEbwrbw\nqHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ13hef4Y53CI\nrU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNV\nHRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkq\nhkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZL\nubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ\n3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KK\nNFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5\nORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdNbOhdjsnvzqvHu7Ur\nTkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+Nxe5AW0wdeRlN8NwdC\njNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1NbdWhscdCb+ZAJzVc\noyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq\n4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPA\nmRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57d\nemyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=\n-----END CERTIFICATE-----'
 STARTPOS='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
-import time,json,gc
+import time,json,gc,os
 try:import board,busio,displayio,digitalio,terminalio,socketpool,ssl;from adafruit_st7735r import ST7735R;from adafruit_display_text import label;CIRCUITPY=_B
 except ImportError:CIRCUITPY=_D
 try:import wifi
@@ -282,15 +282,15 @@ def _init_display_hw():
 	return DISP
 
 def release_display_for_tls():
-	global DISP,GRP
+	global DISP,GRP,BMP
 	try:
 		if DISP is not _A:DISP.root_group=_A
 	except Exception:0
 	try:displayio.release_displays()
 	except Exception:0
-	# keep BMP allocated across the TLS phase: re-allocating 10KB on the
-	# fragmented post-WiFi heap is exactly what used to raise MemoryError
-	DISP=_A;GRP=_A;gc.collect()
+	# free the 40KB bitmap as well: the mbedTLS handshake needs that contiguous
+	# block far more than the display does; main() re-creates the display after login
+	DISP=_A;GRP=_A;BMP=_A;gc.collect()
 
 def refresh():
 	try:DISP.refresh()
@@ -431,14 +431,18 @@ def _radio_warmup():
 		for I in range(10):
 			time.sleep(.5)
 			if wifi.radio.enabled:break
-		time.sleep(2.)
+		time.sleep(5.)
 		print('wifi: radio enabled:',wifi.radio.enabled)
 	except Exception as C:print('wifi: radio enable error:',C)
 def _radio_reset():
 	try:
-		wifi.radio.enabled=_D;time.sleep(3.);gc.collect()
+		wifi.radio.enabled=_D;time.sleep(10.);gc.collect()
 	except Exception:0
 	_radio_warmup()
+def _poweroff_radio():
+	try:
+		wifi.radio.enabled=_D;time.sleep(10.);gc.collect()
+	except Exception:0
 def _scan_ap(ssid):
 	for _ in range(2):
 		res=[]
@@ -481,25 +485,33 @@ def _scan_ap_all(ssid):
 	return out
 _APS=[]
 def connect_wifi(ssid,password):
-	global _APS
+	global _APS,_BF
 	G='wifi connect error (attempt %d):';B=password;A=ssid;print('wifi: connecting to %r (pw len %d) ...'%(A,len(B)))
 	_radio_warmup()
 	E=_A
 	for D in range(10):
 		if wifi_connected():break
 		if D>=1:_radio_reset()
+		if D>=5 and not _BF:
+			print('wifi keeps failing on this boot -> /bootflag + hard reset')
+			try:open('/bootflag','w').write('1')
+			except Exception:pass
+			_poweroff_radio()
+			import microcontroller;microcontroller.reset()
 		# re-scan on every retry so channel/bssid are fresh (mesh/repeater APs)
 		if D>=1:
 			APS=_scan_ap_all(A);_APS=APS
 			print('wifi: scan -> %d AP(s) for %r'%(len(APS),A))
 		print('wifi: attempt',D+1)
+		try:wifi.radio.stop_scanning_networks()
+		except Exception:0
 		RAISED=_D
 		try:
 			if D==0:wifi.radio.connect(A,B,timeout=30)
 			else:
-				# pin a scanned (channel,bssid), rotating through mesh BSSIDs
+				# alternate: odd retries pin a scanned (channel,bssid), even retries plain connect
 				APS=_APS
-				if APS:
+				if APS and D%2==1:
 					CH,BS=APS[D%len(APS)]
 					print('wifi: attempt bssid',BS,'channel',CH)
 					try:wifi.radio.connect(A,B,timeout=30,channel=CH,bssid=BS)
@@ -538,8 +550,11 @@ def wifi_setup_and_connect(force_setup=_D):
 		if connect_wifi(E,F):SND.play('found');return _B
 		msg('WiFi failed - offline mode (menu: WiFi setup)',6)
 		return _D
-POOL=_A
-SSLCTX=_A
+POOL=globals().get('POOL',_A)
+SSLCTX=globals().get('SSLCTX',_A)
+LIVE=globals().get('LIVE',_A)
+LIVE_HOST=globals().get('LIVE_HOST','')
+_BF=_D
 _last_req=.0
 class ApiError(Exception):
 	def __init__(A,code,body=_L):
@@ -589,13 +604,17 @@ def _doh(host):
 def _repin():
 	# re-pin the contiguous reserve after a TLS handshake (the heap is compact again then)
 	global TLSRES
+	if TLSRES is not _A:return
 	gc.collect()
-	for _n in(49152,32768,24576,16384,8192):
+	for _n in(65536,49152,32768,24576,16384,8192,4096):
 		try:TLSRES=bytearray(_n);return
 		except MemoryError:0
 	TLSRES=_A
 def _open_socket(timeout):
-	global SCRATCH,TLSRES
+	global SCRATCH,TLSRES,BMP,GRP,DISP,LIVE,LIVE_HOST
+	if LIVE is not _A and LIVE_HOST==HOST:
+		try:LIVE.settimeout(timeout);print('net: reusing live TLS socket');return LIVE
+		except Exception:LIVE=_A
 	gc.collect()
 	if TLSRES is not _A:
 		# free the pinned contiguous reserve so the mbedTLS handshake can grab it
@@ -619,7 +638,7 @@ def _open_socket(timeout):
 	for _s in('1.1.1.1','8.8.8.8','9.9.9.9'):
 		if(_s,)not in _srvs:_srvs.append((_s,))
 	for _i,_srv in enumerate(_srvs):
-		for _try in range(2):
+		for _try in range(4):
 			try:
 				try:wifi.radio.dns=_srv
 				except Exception:0
@@ -634,9 +653,9 @@ def _open_socket(timeout):
 		# Some Pico W/router DNS combinations return -2 even though IP traffic works.
 		# Avoid the memory-heavy DoH/TLS fallback and use Cloudflare's current Lichess edge IP.
 		print('net: DNS unavailable; using IP fallback with SNI')
-		C={'lichess.org':('104.20.23.26',443),'explorer.lichess.ovh':('104.26.2.101',443)}.get(HOST)
+		C={'lichess.org':[('104.20.23.26',443),('172.66.163.69',443)],'explorer.lichess.ovh':[('104.26.2.101',443),('104.26.3.101',443),('172.67.75.8',443)]}.get(HOST)
 		if C is _A:raise OSError(-2,'dns failed for '+HOST)
-	print('net: addr',C)
+	if isinstance(C,tuple):C=[C]
 	for ct in range(4):
 		A=_A;B=_A
 		try:
@@ -647,8 +666,12 @@ def _open_socket(timeout):
 				except Exception:0
 				gc.collect();A=POOL.socket(POOL.AF_INET,POOL.SOCK_STREAM);gc.collect();B=SSLCTX.wrap_socket(A)
 			A=_A
-			B.settimeout(timeout);B.connect(C)
-			print('net: connected');_repin();return B
+			B.settimeout(timeout);B.connect(C[ct%len(C)]);print('net: addr',C[ct%len(C)])
+			print('net: connected');_repin()
+			if BMP is _A:
+				try:init_display()
+				except Exception as E:print('net: display re-init deferred:',E)
+			return B
 		except MemoryError:
 			print('net: socket/TLS MemoryError, freeing and retrying')
 			try:
@@ -659,6 +682,11 @@ def _open_socket(timeout):
 			except Exception:0
 			if SCRATCH is not _A:SCRATCH=_A;print('net: dropping body buffer for TLS retry')
 			if TLSRES is not _A:TLSRES=_A
+			if ct>=1 and BMP is not _A:
+				# last resort: free the 40KB display bitmap for the handshake
+				try:displayio.release_displays()
+				except Exception:0
+				BMP=_A;GRP=_A;DISP=_A;print('net: released display bitmap for TLS retry')
 			gc.collect();gc.collect()
 			if ct==3:raise
 			time.sleep(.5+ct*.5)
@@ -703,9 +731,7 @@ def _rcv(s,n):
 	except Exception:0
 	raise AttributeError('socket has no recv/read/recv_into')
 SCRATCH=_A  # HTTP body buffer (8KB); allocated by _scratch() while the heap is still compact
-TLSRES=globals().get('PRE_TLS',_A)   # pinned contiguous reserve (code.py pins it pre-stream); freed only during TLS handshakes
-try:del globals()['PRE_TLS']
-except Exception:0
+TLSRES=_A   # pinned contiguous reserve, pinned by _repin() in main() after streaming; freed only during TLS handshakes
 def _memfree():
 	try:return gc.mem_free()
 	except Exception:return-1
@@ -808,9 +834,9 @@ def _dbg_exc(B):
 	except Exception:0
 	print('EXC',type(B).__name__,'errno=',getattr(B,'errno',_A),'repr=',repr(B))
 def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D,_retry=_B):
-	global SCRATCH
+	global SCRATCH,LIVE
 	F=timeout;A=body;throttle();gc.collect()
-	E=[method+_b+path+' HTTP/1.1','Host: '+HOST,'User-Agent: sprig-lichess/1.0','Authorization: Bearer '+TOKEN,'Accept: '+accept,'Connection: close']
+	E=[method+_b+path+' HTTP/1.1','Host: '+HOST,'User-Agent: sprig-lichess/1.0','Authorization: Bearer '+TOKEN,'Accept: '+accept,'Connection: keep-alive']
 	if A is not _A:
 		if isinstance(A,str):A=A.encode()
 		E.append('Content-Type: '+(ctype or _A7));E.append('Content-Length: '+str(len(A)))
@@ -838,11 +864,11 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D,_retry=
 			K,N,L=I.partition(':');D[K.strip().lower()]=L.strip()
 		if stream:return H,D,C,B
 		M=C.body(D,F)
-		try:B.close()
-		except Exception:0
+		LIVE=B  # keep-alive: reuse this TLS socket for the next request
 		gc.collect()
 		return H,D,M
 	except OSError as E:
+		if B is LIVE:LIVE=_A
 		try:B.close()
 		except Exception:0
 		gc.collect()
@@ -852,6 +878,7 @@ def request(method,path,body=_A,accept=_A7,ctype=_A,timeout=30,stream=_D,_retry=
 			return request(method,path,body=body,accept=accept,ctype=ctype,timeout=timeout,stream=stream,_retry=_D)
 		raise
 	except Exception:
+		if B is LIVE:LIVE=_A
 		try:B.close()
 		except Exception:0
 		gc.collect()
@@ -1779,13 +1806,13 @@ def openings_screen():
 	explorer_screen(A)
 
 def explorer_screen(moves):
-	global HOST
+	global HOST,LIVE
 	K='uci';J='san';G=moves;F='draws'
 	if not G:return
 	I=','.join(G);C=['moves: '+_b.join(G)[-26:]]
 	# Opening-Explorer liegt nicht mehr auf lichess.org (/api/masters -> 404),
 	# sondern auf explorer.lichess.ovh (Let's-Encrypt-Zert -> ISRG Root X1 noetig)
-	_H0=HOST;HOST='explorer.lichess.ovh'
+	_H0=HOST;HOST='explorer.lichess.ovh';LIVE=_A
 	try:
 		B=api_get('/masters?play=%s&moves=8'%qe(I));D=B.get(_AM)or{}
 		if D:C.append(_AC%(D.get('eco',''),(D.get(_S)or'')[:20]))
@@ -1999,20 +2026,35 @@ def _set_rtc():
 		print('rtc set to fixed 2026-12-19:',r.datetime)
 	except Exception as E:print('rtc fixed set failed:',E)
 def main():
-	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4,ISRG_ROOT_X1,TLSRES;gc.collect();init_display();SND=SilentSound();INP=Input();_scratch();gc.collect();_repin();splash();gc.collect();wifi_setup_and_connect();gc.collect()
+	global SND,INP,POOL,SSLCTX,MY_NAME,MY_ID,GTS_ROOT_R4,ISRG_ROOT_X1,TLSRES,_BF;_BF=_D
+	try:os.remove('/bootflag');_BF=_B
+	except Exception:pass
+	gc.collect();init_display();SND=SilentSound();INP=Input();_scratch();gc.collect();_repin();splash();gc.collect();wifi_setup_and_connect();gc.collect()
 	if not TOKEN or TOKEN.startswith('lip_YOUR'):
 		print('TOKEN is placeholder - edit code.py')
 		status_screen('Set TOKEN','edit code.py first',4)
 	else:
 		release_display_for_tls();gc.collect()
-		POOL=socketpool.SocketPool(wifi.radio);_set_rtc();gc.collect();SSLCTX=_make_sslctx();GTS_ROOT_R4='';ISRG_ROOT_X1='';gc.collect()
+		if POOL is _A:POOL=socketpool.SocketPool(wifi.radio)
+		_set_rtc();gc.collect()
+		if SSLCTX is _A:SSLCTX=_make_sslctx()
+		GTS_ROOT_R4='';ISRG_ROOT_X1='';gc.collect()
 		gc.collect();gc.collect();gc.collect();print('free heap before login:',_memfree());login_error=_A
-		try:C=api_get(_Ac);MY_NAME=C.get(_m,'me');MY_ID=str(C.get(_J,'')).lower()
+		try:
+			if globals().get('MY_NAME',_A) is not _A:MY_NAME=globals()['MY_NAME'];MY_ID=globals().get('MY_ID','')
+			else:C=api_get(_Ac);MY_NAME=C.get(_m,'me');MY_ID=str(C.get(_J,'')).lower()
 		except Exception as B:login_error=B;_dbg_exc(B);print('account/me failed:',B)
 		gc.collect();init_display();gc.collect()
 		try:SND=Sound();gc.collect()
 		except Exception as B:print('audio init deferred/failed:',B);SND=SilentSound()
-		if login_error is not _A:status_screen('Login failed',(str(login_error)or type(login_error).__name__)[:20],3)
+		if login_error is not _A:
+			status_screen('Login failed',(str(login_error)or type(login_error).__name__)[:20],3)
+			if not _BF:
+				print('login failed on this boot (%s) -> /bootflag + hard reset for fresh heap'%type(login_error).__name__)
+				try:open('/bootflag','w').write('1')
+				except Exception:pass
+				_poweroff_radio()
+				import microcontroller;microcontroller.reset()
 	while _B:
 		try:A=menu_select('SPRIG LICHESS',MAIN_MENU,footer=MY_NAME[:12]+' W/S I ok')
 		except Back:break
