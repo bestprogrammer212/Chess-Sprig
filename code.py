@@ -109,30 +109,6 @@ try:
 except Exception:
     pass
 
-def _pin(n):
-    global TLSRES
-    try:
-        TLSRES=bytearray(n); return True
-    except MemoryError:
-        return False
-
-def _largest_block():
-    for n in (131072,98304,65536,49152,32768,24576,16384,8192):
-        if _pin(n):
-            TLSRES=None; gc.collect(); return n
-    return 0
-
-# Fresh (hard-reset) boot: heap is one big block -> pin the TLS reserve BEFORE
-# streaming so later handshakes have a contiguous block; the payload then
-# streams into the remaining ~110KB. On a fragmented soft-reset boot there is
-# no big block anyway -> stream first (uses the shrapnel), pin after.
-_big = _largest_block() >= 120000
-if _big:
-    for _n in (49152,32768,24576,16384):
-        if _pin(_n): break
-    try: print('tls reserve (pre):', len(TLSRES) if TLSRES else 0, 'free', gc.mem_free())
-    except Exception: pass
-
 try:
     _stream_payload()
     print('payload loaded OK')
@@ -154,9 +130,16 @@ except Exception as _e:
     print('BOOT: payload exec failed:', _e)
     _show_boot_error(_e)
 
+def _pin(n):
+    global TLSRES
+    try:
+        TLSRES=bytearray(n); return True
+    except MemoryError:
+        return False
+
 # soft-reset boot (or reserve dropped): pin whatever fits after streaming
 if globals().get('TLSRES', None) is None:
-    for _n in (32768,24576,16384,8192):
+    for _n in (49152,32768,24576,16384,8192):
         if _pin(_n): break
     try: print('tls reserve (post):', len(TLSRES) if TLSRES else 0, 'free', gc.mem_free())
     except Exception: pass
