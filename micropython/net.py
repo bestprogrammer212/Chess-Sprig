@@ -45,23 +45,39 @@ def resolve(host):
         raise
 
 
-def tls_connect(host, timeout=20):
+def tls_connect(host, timeout=20, retries=5):
     """TCP connect first, then wrap with TLS (connect-then-wrap works on rp2).
+    Retries with a fresh socket on transient errors (ECONNABORTED etc.).
     Returns (tls_socket, raw_socket) - settimeout exists only on the raw socket."""
-    ip, port = resolve(host)
-    s = socket.socket()
-    s.settimeout(timeout)
-    s.connect((ip, port))
-    try:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    last = None
+    for attempt in range(retries):
+        s = None
         try:
-            ctx.verify_mode = ssl.CERT_NONE  # no CA storage -> saves RAM; home WiFi only
-        except Exception:
-            pass
-        ss = ctx.wrap_socket(s, server_hostname=host)
-    except Exception:
-        ss = ssl.wrap_socket(s, server_hostname=host, cert_reqs=ssl.CERT_NONE)
-    return ss, s
+            ip, port = resolve(host)
+            s = socket.socket()
+            s.settimeout(timeout)
+            s.connect((ip, port))
+            try:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                try:
+                    ctx.verify_mode = ssl.CERT_NONE  # no CA storage -> saves RAM; home WiFi only
+                except Exception:
+                    pass
+                ss = ctx.wrap_socket(s, server_hostname=host)
+            except Exception:
+                ss = ssl.wrap_socket(s, server_hostname=host, cert_reqs=ssl.CERT_NONE)
+            return ss, s
+        except Exception as e:
+            last = e
+            print('net: tls_connect attempt %d failed: %r' % (attempt, e))
+            try:
+                if s:
+                    s.close()
+            except Exception:
+                pass
+            gc.collect()
+            time.sleep(1.0 + attempt * 1.5)  # backoff: lichess sometimes RSTs (ECONNABORTED)
+    raise last
 
 
 _stream_bufs = {}
@@ -183,7 +199,7 @@ def request(method, path, body=None, token=None, accept='application/json',
     try:
         if isinstance(body, str):
             body = body.encode()
-        req = '%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: chess-sprig-mp/1.0\r\n' % (method, path, host)
+        req = '%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: chess-sprig-mp/1.0\r\n' % (method, path, host)
         req += 'Accept: %s\r\n' % accept
         if token:
             req += 'Authorization: Bearer %s\r\n' % token
@@ -222,11 +238,11 @@ def open_stream(path, token=None, host=HOST, poll_timeout=0.5):
     """Open a long-lived NDJSON stream; raw socket timeout is short so the caller
     can poll buttons between events. Returns (tls_socket, raw_socket)."""
     ss, raw = tls_connect(host, 30)
-    req = 'GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: chess-sprig-mp/1.0\r\n' % (path, host)
+    req = 'GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: chess-sprig-mp/1.0\r\n' % (path, host)
     req += 'Accept: application/x-ndjson\r\n'
     if token:
         req += 'Authorization: Bearer %s\r\n' % token
-    req += 'Connection: keep-alive\r\n\r\n'
+    req += 'Connection: close\r\n\r\n'  # HTTP/1.0: response is never chunked -> clean NDJSON lines
     ss.write(req.encode())
     status, headers = _read_headers(ss)
     if status != 200:

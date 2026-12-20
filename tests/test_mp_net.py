@@ -95,30 +95,30 @@ def load_net(sock_factory):
 
 class MpNetTests(unittest.TestCase):
     def test_request_content_length(self):
-        resp = b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\nContent-Type: application/json\r\n\r\n{"ok":true}xxxx'
+        resp = b'HTTP/1.0 200 OK\r\nContent-Length: 15\r\nContent-Type: application/json\r\n\r\n{"ok":true}xxxx'
         net, holder = load_net(lambda: FakeSock(resp))
         status, body = net.request('GET', '/api/account', token='lip_TEST')
         self.assertEqual(status, 200)
         self.assertEqual(body, b'{"ok":true}xxxx')
         req = bytes(holder['sock'].written).decode()
-        self.assertIn('GET /api/account HTTP/1.1', req)
+        self.assertIn('GET /api/account HTTP/1.0', req)
         self.assertIn('Authorization: Bearer lip_TEST', req)
         self.assertIn('Host: lichess.org', req)
         self.assertIn('Connection: close', req)
         self.assertEqual(holder['sock'].sni, 'lichess.org')
 
     def test_request_post_body(self):
-        resp = b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}'
+        resp = b'HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n{}'
         net, holder = load_net(lambda: FakeSock(resp))
         status, _ = net.request('POST', '/api/board/seek', body='color=white&time=3&increment=2', token='T')
         self.assertEqual(status, 200)
         req = bytes(holder['sock'].written).decode()
-        self.assertIn('POST /api/board/seek HTTP/1.1', req)
+        self.assertIn('POST /api/board/seek HTTP/1.0', req)
         self.assertIn('Content-Length: 30', req)
         self.assertTrue(req.endswith('color=white&time=3&increment=2'))
 
     def test_chunked_body(self):
-        resp = (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
+        resp = (b'HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
                 b'5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n')
         net, holder = load_net(lambda: FakeSock(resp))
         status, body = net.request('GET', '/x')
@@ -136,7 +136,7 @@ class MpNetTests(unittest.TestCase):
             net.stream_line(FakeSock(b''))
 
     def test_api_json(self):
-        resp = b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"gameId":"x1"}'
+        resp = b'HTTP/1.0 200 OK\r\nContent-Length: 15\r\n\r\n{"gameId":"x1"}'
         net, _ = load_net(lambda: FakeSock(resp))
         status, obj = net.api_json('POST', '/api/board/seek', body='', token='T')
         self.assertEqual(status, 200)
