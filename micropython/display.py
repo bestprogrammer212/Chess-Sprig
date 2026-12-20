@@ -199,8 +199,14 @@ class Display:
         self._set_window(0, 0, W - 1, H - 1)
         self.dc.value(1)
         self.cs.value(0)
-        # whole frame at once (~40 KB transient) - free heap on Pico W is >100 KB
-        self.spi.write(b''.join(map(lut.__getitem__, self.buf)))
+        # 8-row chunks (~2.5 KB transient each) - a single 40 KB alloc can fail on a fragmented heap
+        buf = self.buf
+        for y0 in range(0, H, 8):
+            chunk = bytearray()
+            for y in range(y0, y0 + 8):
+                base = (y * W) >> 1
+                chunk += b''.join([lut[b] for b in buf[base:base + (W >> 1)]])
+            self.spi.write(chunk)
         self.cs.value(1)
 
 
