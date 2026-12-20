@@ -260,10 +260,10 @@ class App:
                 print('bot challenge err', e)
                 st, ch = None, None
             gid = (ch or {}).get('id') or lichess.my_game(TOKEN)
-            if st != 200 or not gid:
+            if st not in (200, 201) or not gid:   # /api/challenge/ai answers 201
                 self.status('BOT FAIL', ['HTTP %s' % st, str(ch)[:20]], wait=3)
                 return
-            self.game(gid)
+            self.game(gid, tc, inc)
             return
         self.status('SEEKING', ['%d+%d' % (tc, inc), color, 'waiting...'], wait=0.8)
         try:
@@ -297,7 +297,7 @@ class App:
             if not gid:
                 self.status('NO MATCH', ['timeout 240s', 'J: menu'], wait=0)
                 return
-        self.game(gid)
+        self.game(gid, tc, inc)
 
     def _snap_target(self, game, cursor, selected, df, dr, flipped, white_owns):
         """Snap-in cursor: jump to the next interesting square in direction (df, dr)
@@ -321,130 +321,120 @@ class App:
                 return (nx, ny)
         return cursor
 
-    def game(self, gid):
+    def game(self, gid, tc=10, inc=0):
+        """Live game via POLLING GET /api/account/playing every 1.5s (FEN + lastMove +
+        status + isMyTurn + secondsLeft). Robust on the Pico: normal HTTPS requests
+        work reliably, the long-lived NDJSON stream often stalls."""
         d = self.disp
         btn = self.btn
-        ss = None
-        raw = None
-        game = None
+        game = chess.ChessGame()   # board renders immediately; FEN fills it on first poll
         mycolor = None
         names = {'w': '?', 'b': '?'}
-        wtime = btime = 0.0
+        wtime = btime = tc * 60 * 1000
         ts = 0.0
         status = 'created'
-        winner = None
-        cursor = (4, 6)   # file, screen-row (start on e2 for white)
+        cursor = (4, 6)
         selected = None
         flip = False
-        promo = None      # [idx, frm, to] while promotion dialog open
-        opt = False       # K options popup open
-        chat = ''         # last chat line (panel)
-        draw_offered = False
+        promo = None
+        opt = False
         dirty = True
         last_second = -1
         blink = True
         blink_t = 0.0
-        fails = 0
-
-        def close_stream():
-            nonlocal ss, raw
-            if ss:
-                try:
-                    ss.close()
-                except Exception:
-                    pass
-            if raw:
-                try:
-                    raw.close()
-                except Exception:
-                    pass
-            ss = None
-            raw = None
-
+        last_fen = ''
+        last_move = ''
+        last_poll = 0.0
+        poll_err = 0
+        seen_game = False
+        color_seen = False
         while True:
-            # (re)open stream
-            if ss is None:
+            now = monotonic()
+            # ---- poll game state ----
+            if now - last_poll > 1.5:
+                last_poll = now
                 try:
-                    ss, raw = lichess.game_stream(TOKEN, gid)
-                    fails = 0
+                    st, obj = net.api_json('GET', '/api/account/playing', token=TOKEN)
+                    poll_err = 0
                 except Exception as e:
-                    print('stream err', e)
-                    fails += 1
-                    if 'J' in btn.pressed() or fails > 6:
-                        close_stream()
-                        self.status('STREAM FAIL', [str(e)[:22], 'J: menu'], wait=0)
+                    print('poll err', e)
+                    poll_err += 1
+                    st, obj = None, None
+                    if poll_err > 12:
+                        self._ensure_wifi()
+                    if poll_err > 30:
+                        self.status('NET FAIL', ['no connection', 'J: menu'], wait=0)
                         return
-                    self.status('STREAM ERR', [str(e)[:22], 'retry %d/6' % fails], wait=1.0)
-                    time.sleep(0.5)
-                    continue
-            # read one event (short timeout -> we also poll buttons)
-            try:
-                line = net.stream_line(ss)
-            except OSError as e:
-                print('stream lost', e)
-                close_stream()
-                gc.collect()
-                fails += 1
-                if 'J' in btn.pressed() or fails > 6:
-                    self.status('STREAM LOST', ['J: menu'], wait=0)
-                    return
-                self._ensure_wifi()
-                time.sleep(0.5)
-                continue
-            if line:
-                try:
-                    ev = json.loads(line.decode())
-                except Exception:
-                    ev = None
-                if isinstance(ev, dict):
-                    t = ev.get('type')
-                    if t == 'gameFull':
-                        game = chess.ChessGame(ev.get('initialFen') or 'startpos')
-                        game.set_moves((ev.get('state') or {}).get('moves', '').split())
-                        for side in ('white', 'black'):
-                            p = ev.get(side) or {}
-                            names['w' if side == 'white' else 'b'] = str(p.get('name') or '?')
-                        st0 = ev.get('state') or {}
-                        wtime, btime = st0.get('wtime', 0), st0.get('btime', 0)
-                        ts = monotonic()
-                        status = st0.get('status', 'started')
-                        winner = st0.get('winner')
-                        mycolor = None
-                        for c, n in names.items():
-                            if n.lower() == self.username:
-                                mycolor = c
-                        if mycolor is None:
-                            mycolor = 'w' if names['w'].lower() != self.username else 'b'
-                        # flipped view (black at bottom): screen(c,r) -> file=7-c, rank=7-r
-                        cursor = (4, 6) if mycolor == 'w' else (3, 6)  # own e-pawn
-                        draw_offered = bool((st0.get('wDraw') and mycolor == 'b')
-                                            or (st0.get('bDraw') and mycolor == 'w'))
+                if st == 200 and obj:
+                    entries = [g for g in (obj.get('nowPlaying') or []) if g.get('gameId') == gid]
+                    if entries:
+                        seen_game = True
+                        g = entries[0]
+                        fen = g.get('fen') or ''
+                        if fen and fen != last_fen:
+                            try:
+                                game = chess.ChessGame(fen)
+                                last_fen = fen
+                                dirty = True
+                            except Exception as e:
+                                print('fen err', e)
+                        c = g.get('color')
+                        if c in ('white', 'black'):
+                            mycolor = 'w' if c == 'white' else 'b'
+                        if mycolor:
+                            names[mycolor] = self.username or '?'
+                            opp = (g.get('opponent') or {}).get('username') or '?'
+                            names['b' if mycolor == 'w' else 'w'] = str(opp)
+                            if not color_seen:
+                                color_seen = True
+                                cursor = (4, 6) if mycolor == 'w' else (3, 6)
+                        lm = g.get('lastMove') or ''
+                        if lm != last_move:
+                            last_move = lm
+                            dirty = True
+                        stt = (g.get('status') or {}).get('name')
+                        if stt:
+                            status = stt
+                        # clocks: tick locally, correct our own from the server each poll
+                        elapsed = (now - ts) * 1000
+                        if game.active == 'w':
+                            wtime = max(0, wtime - elapsed)
+                        else:
+                            btime = max(0, btime - elapsed)
+                        ts = now
+                        secs = g.get('secondsLeft')
+                        if secs is not None and mycolor:
+                            if mycolor == 'w':
+                                wtime = secs * 1000
+                            else:
+                                btime = secs * 1000
+                    elif seen_game:
+                        # game left nowPlaying -> it ended
+                        status = 'finished'
                         dirty = True
-                    elif t == 'gameState' and game is not None:
-                        game.set_moves(ev.get('moves', '').split())
-                        wtime, btime = ev.get('wtime', wtime), ev.get('btime', btime)
-                        ts = monotonic()
-                        status = ev.get('status', status)
-                        winner = ev.get('winner', winner)
-                        if 'wDraw' in ev or 'bDraw' in ev:
-                            draw_offered = bool((ev.get('wDraw') and mycolor == 'b')
-                                                or (ev.get('bDraw') and mycolor == 'w'))
-                        dirty = True
-                    elif t == 'chatLine':
-                        chat = ('%s:%s' % (str(ev.get('username') or '?')[:2],
-                                           str(ev.get('text') or '')))[:6]
-                        dirty = True
+            # ---- game over? ----
+            if status not in ('started', 'created', None):
+                if status == 'finished':
+                    res = 'GAME OVER'
+                else:
+                    # mate/resign/timeout: side to move loses
+                    winner = 'b' if game.active == 'w' else 'w'
+                    if status in ('draw', 'stalemate', 'aborted', 'noStart', 'cheat', 'variantEnd'):
+                        winner = None
+                    res = 'YOU WIN' if winner == mycolor else ('YOU LOSE' if winner else END_STATUS.get(status, status.upper()))
+                self.status(res, ['%s' % END_STATUS.get(status, status),
+                                  'vs %s' % names['b' if mycolor == 'w' else 'w'][:20], 'J: menu'], wait=0)
+                return
             # ---- input ----
             pr = btn.pressed()
             if promo is not None:
-                # promo = [idx, frm_sq, to_sq]
                 if 'A' in pr or 'W' in pr:
                     promo[0] = (promo[0] - 1) % 4
                     dirty = True
                 elif 'D' in pr or 'S' in pr:
                     promo[0] = (promo[0] + 1) % 4
                     dirty = True
-                elif 'I' in pr and game is not None:
+                elif 'I' in pr:
                     frm, to = promo[1], promo[2]
                     want = 'qrbn'[promo[0]]
                     mv = None
@@ -456,6 +446,13 @@ class App:
                         st = lichess.move(TOKEN, gid, chess.uci_of(mv))
                         if st != 200:
                             self.flash('ILLEGAL %s' % st)
+                        else:
+                            game.push_uci(chess.uci_of(mv))
+                            if mycolor == 'w':
+                                wtime += inc * 1000
+                            else:
+                                btime += inc * 1000
+                            last_fen = ''   # force FEN refresh next poll
                     promo = None
                     selected = None
                     dirty = True
@@ -464,15 +461,15 @@ class App:
                     selected = None
                     dirty = True
             elif opt:
-                # K options popup: I=resign/abort, L=draw offer, J/K=close
                 if 'I' in pr:
                     opt = False
-                    if status == 'created':
-                        lichess.abort(TOKEN, gid)
-                        self.flash('ABORT')
-                    else:
-                        lichess.resign(TOKEN, gid)
-                        self.flash('RESIGN')
+                    if status in ('created', 'started'):
+                        if status == 'created':
+                            lichess.abort(TOKEN, gid)
+                            self.flash('ABORT')
+                        else:
+                            lichess.resign(TOKEN, gid)
+                            self.flash('RESIGN')
                     dirty = True
                 elif 'L' in pr:
                     opt = False
@@ -491,7 +488,6 @@ class App:
                         selected = None
                         dirty = True
                     elif self.confirm('LEAVE GAME?', ['I: resign+leave', 'J: cancel']):
-                        close_stream()
                         try:
                             if status == 'created':
                                 lichess.abort(TOKEN, gid)
@@ -505,7 +501,7 @@ class App:
                 if 'L' in pr:
                     flip = not flip
                     dirty = True
-                if game is not None and status in ('started', 'created') and game.active == mycolor:
+                if status == 'started' and game.active == mycolor:
                     flipped = flip or mycolor == 'b'
                     for name, df, dr in (('A', -1, 0), ('D', 1, 0), ('W', 0, -1), ('S', 0, 1)):
                         if name in pr or (btn.held(name) and btn.repeat(name)):
@@ -523,41 +519,36 @@ class App:
                             mvs = [m for m in game.legal() if m[0] == frm and m[1] == sq]
                             if mvs:
                                 if len(mvs) > 1 and game.board[frm].upper() == 'P':
-                                    promo = [0, frm, sq]  # idx, from, to
+                                    promo = [0, frm, sq]
                                     dirty = True
                                 else:
                                     u = chess.uci_of(mvs[0])
                                     st = lichess.move(TOKEN, gid, u)
                                     if st != 200:
                                         self.flash('ILLEGAL %s' % st)
+                                    else:
+                                        game.push_uci(u)
+                                        if mycolor == 'w':
+                                            wtime += inc * 1000
+                                        else:
+                                            btime += inc * 1000
+                                        last_fen = ''
                                     selected = None
                                     dirty = True
                             else:
                                 selected = None
                                 dirty = True
-            # ---- game over? ----
-            if status not in ('started', 'created', None) and game is not None:
-                close_stream()
-                if winner:
-                    res = 'YOU WIN' if winner == mycolor else 'YOU LOSE'
-                else:
-                    res = END_STATUS.get(status, str(status).upper())
-                self.status(res, ['%s' % END_STATUS.get(status, status),
-                                  'vs %s' % names['b' if mycolor == 'w' else 'w'][:20], 'J: menu'], wait=0)
-                return
             # ---- render ----
-            now = monotonic()
             sec = int(now)
             if now - blink_t > 0.8:
                 blink = not blink
                 blink_t = now
                 dirty = True
-            if game is not None and (dirty or sec != last_second):
+            if dirty or sec != last_second:
                 last_second = sec
                 wt = wtime - (now - ts) * 1000 if game.active == 'w' else wtime
                 bt = btime - (now - ts) * 1000 if game.active == 'b' else btime
-                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink,
-                               chat=chat, draw_offered=draw_offered, opt=opt)
+                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink)
                 dirty = False
             time.sleep(0.02)
 
@@ -634,31 +625,33 @@ class App:
         # side panel (x=128..159, 32px wide, 6 chars at spacing=5)
         d.fill_rect(128, 0, 32, D.H, D.PANEL)
         d.fill_rect(128, 0, 1, D.H, D.DIM)
-        top = names['b' if mycolor == 'w' else 'w'][:6]
-        bot = names[mycolor][:6] if mycolor else '?'
+        top = names['b' if mycolor == 'w' else 'w'][:7]
+        bot = names[mycolor][:7] if mycolor else '?'
         topclk = fmt_clock(btime if mycolor == 'w' else wtime)
         botclk = fmt_clock(wtime if mycolor == 'w' else btime)
         if status == 'started':
             st_txt = 'MYMOVE' if game.active == mycolor else 'OPP'
+        elif status == 'created':
+            st_txt = 'LINK..'
         else:
-            st_txt = END_STATUS.get(status, status or '')[:6]
-        d.text(top, 130, 2, D.DIM, spacing=5)
-        d.text(topclk, 130, 11, D.TEXT, spacing=5)
-        d.fill_rect(130, 20, 28, 1, D.DIM)
-        d.text(st_txt, 130, 24, D.GREEN if st_txt == 'MYMOVE' else (D.ACCENT if draw_offered else D.DIM), spacing=5)
+            st_txt = END_STATUS.get(status, status or '')[:7]
+        d.text(top[:7], 129, 2, D.DIM, spacing=4)
+        d.text(topclk, 129, 11, D.TEXT, spacing=4)
+        d.fill_rect(129, 20, 29, 1, D.DIM)
+        d.text(st_txt[:7], 129, 24, D.GREEN if st_txt == 'MYMOVE' else (D.ACCENT if draw_offered else D.DIM), spacing=4)
         if draw_offered and status == 'started':
-            d.text('REMIS!', 130, 33, D.ACCENT, spacing=5)
-        d.text('mv%d' % len(game.moves), 130, 42, D.DIM, spacing=5)
-        d.text(game.moves[-1][:6] if game.moves else '', 130, 51, D.ACCENT, spacing=5)
+            d.text('REMIS!', 129, 33, D.ACCENT, spacing=4)
+        d.text('mv%d' % len(game.moves), 129, 42, D.DIM, spacing=4)
+        d.text((game.moves[-1] if game.moves else '')[:7], 129, 51, D.ACCENT, spacing=4)
         if chat:
-            d.text(chat, 130, 60, D.LIGHT_HL, spacing=5)
-        d.fill_rect(130, 68, 28, 1, D.DIM)
-        d.text(botclk, 130, 72, D.TEXT, spacing=5)
-        d.text(bot, 130, 81, D.DIM, spacing=5)
-        d.fill_rect(130, 90, 28, 1, D.DIM)
-        d.text('K:opt', 130, 94, D.DIM, spacing=5)
-        d.text('L:flip', 130, 103, D.DIM, spacing=5)
-        d.text('J:menu', 130, 112, D.DIM, spacing=5)
+            d.text(chat[:7], 129, 60, D.LIGHT_HL, spacing=4)
+        d.fill_rect(129, 68, 29, 1, D.DIM)
+        d.text(botclk, 129, 72, D.TEXT, spacing=4)
+        d.text(bot[:7], 129, 81, D.DIM, spacing=4)
+        d.fill_rect(129, 90, 29, 1, D.DIM)
+        d.text('K:opt', 129, 94, D.DIM, spacing=4)
+        d.text('L:flip', 129, 103, D.DIM, spacing=4)
+        d.text('J:menu', 129, 112, D.DIM, spacing=4)
         if promo is not None:
             # centered promotion popup
             bx, by, bw, bh = 24, 40, 80, 48

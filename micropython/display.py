@@ -73,43 +73,133 @@ except Exception:  # CPython (PC tests) - pure Python fallback
             dst[j + 3] = v & 255
 
 
+# ---- 16x16 piece bitmaps ('.'=empty 'o'=outline 'f'=fill 's'=shade) ----
+_PIECES = {
+    'P': (
+        "................",
+        ".....oooo.......",
+        "....offffo......",
+        "....offffo......",
+        "....osfffo......",
+        ".....oooo.......",
+        "....oooooo......",
+        "...offffffo.....",
+        "...offffffo.....",
+        "...osfffffo.....",
+        "....oooooo......",
+        "...oooooooo.....",
+        "..offffffffo....",
+        "..osfffffffso...",
+        "..oooooooooo....",
+        "................",
+    ),
+    'N': (
+        "................",
+        "...oo...........",
+        "..offo..........",
+        "..offfo.........",
+        "..osfffo........",
+        "..offfffo.......",
+        "..offffffo......",
+        "..offffffffo....",
+        ".oooffffffffo...",
+        ".ooooofffffo....",
+        "....ooofffo.....",
+        "...ooffffoo.....",
+        "..ooffffffo.....",
+        "..osffffffo.....",
+        "..oooooooooo....",
+        "................",
+    ),
+    'B': (
+        "................",
+        ".......o........",
+        "......ofo.......",
+        "......ooo.......",
+        ".....offfo......",
+        "....ooffffo.....",
+        "....ooffffo.....",
+        "....osffffo.....",
+        "...oofffffo.....",
+        "...oosfffso.....",
+        "....oofffo......",
+        "...oofffffo.....",
+        "..ooffffffffo...",
+        "..osfffffffso...",
+        "..oooooooooo....",
+        "................",
+    ),
+    'R': (
+        "................",
+        "..oo..oo..oo....",
+        "..oo..oo..oo....",
+        "..oooooooooo....",
+        "..offffffffo....",
+        "..osfffffffso...",
+        "...oooooooo.....",
+        "...oofffffo.....",
+        "...offffffo.....",
+        "...osfffffo.....",
+        "..oooooooooo....",
+        "..offfffffffo...",
+        "..osffffffffso..",
+        "..oooooooooooo..",
+        "................",
+        "................",
+    ),
+    'Q': (
+        "................",
+        "..o...o...o...o.",
+        ".ofo..ofo..ofo..",
+        ".ooooooooooooo..",
+        "..osfffffffso...",
+        "....ooffffo.....",
+        "....offfffo.....",
+        "...oofffffo.....",
+        "...osfffffo.....",
+        "..oofffffffo....",
+        "..osffffffffo...",
+        ".ooffffffffffo..",
+        ".osffffffffffso.",
+        "..oooooooooooo..",
+        "................",
+        "................",
+    ),
+    'K': (
+        "................",
+        "......oo........",
+        ".....o..o.......",
+        "......oo........",
+        "......oo........",
+        ".....ooffo......",
+        "....ooffffo.....",
+        "....osffffo.....",
+        "....oofffo......",
+        "...oofffffo.....",
+        "...osfffffo.....",
+        "..ooffffffffo...",
+        "..osfffffffso...",
+        "..oooooooooo....",
+        "................",
+        "................",
+    ),
+}
+
+
 def draw_piece(d, pc, px, py):
-    """16x16 rect-sprite chess piece, identical to the original CircuitPython draw_piece."""
+    """16x16 bitmap chess piece (nicer design than the old rect-sprites)."""
     white = pc.isupper()
-    o = OUTLINE
+    rows = _PIECES[pc.upper()]
     f = WFILL if white else BFILL
-    u = pc.upper()
-    d.fill_rect(px + 3, py + 11, 10, 3, o)
-    d.fill_rect(px + 4, py + 12, 8, 1, f)
-    if u == 'P':
-        d.fill_rect(px + 5, py + 4, 6, 6, o)
-        d.fill_rect(px + 6, py + 5, 4, 4, f)
-    elif u == 'R':
-        d.fill_rect(px + 4, py + 3, 3, 3, o)
-        d.fill_rect(px + 9, py + 3, 3, 3, o)
-        d.fill_rect(px + 4, py + 5, 8, 5, o)
-        d.fill_rect(px + 5, py + 6, 6, 3, f)
-    elif u == 'N':
-        d.fill_rect(px + 4, py + 3, 4, 8, o)
-        d.fill_rect(px + 8, py + 5, 4, 4, o)
-        d.fill_rect(px + 5, py + 4, 3, 5, f)
-        d.fill_rect(px + 8, py + 6, 2, 2, f)
-    elif u == 'B':
-        d.fill_rect(px + 6, py + 2, 4, 2, o)
-        for i in range(5):
-            d.fill_rect(px + 5 + (i // 2), py + 4 + i, 6 - (i // 2) * 2, 1, o)
-        d.fill_rect(px + 6, py + 9, 4, 2, f)
-    elif u == 'Q':
-        d.fill_rect(px + 3, py + 2, 3, 3, o)
-        d.fill_rect(px + 7, py + 1, 3, 4, o)
-        d.fill_rect(px + 11, py + 2, 3, 3, o)
-        d.fill_rect(px + 3, py + 5, 11, 5, o)
-        d.fill_rect(px + 4, py + 6, 9, 3, f)
-    elif u == 'K':
-        d.fill_rect(px + 7, py + 1, 2, 4, o)
-        d.fill_rect(px + 5, py + 2, 6, 2, o)
-        d.fill_rect(px + 4, py + 5, 8, 5, o)
-        d.fill_rect(px + 5, py + 6, 6, 3, f)
+    s = WSHADE if white else DARK   # highlight on black pieces
+    for yy in range(16):
+        row = rows[yy]
+        y = py + yy
+        for xx in range(16):
+            ch = row[xx]
+            if ch != '.':
+                d.pixel(px + xx, y, OUTLINE if ch == 'o' else (f if ch == 'f' else s))
+
 
 # Adafruit ST7735R init sequence (cmd, nargs|0x80=delay-follows, args..., delay)
 _INIT = (

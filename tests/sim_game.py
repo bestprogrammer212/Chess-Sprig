@@ -145,71 +145,89 @@ class FakeButtons:
         pass
 
 
-def game_full():
-    return json.dumps({
-        'type': 'gameFull', 'id': 'simgame1', 'rated': False, 'speed': 'blitz',
-        'white': {'name': 'opponent', 'rating': 1500},
-        'black': {'name': 'tester', 'rating': 1500},
-        'initialFen': 'startpos',
-        'state': {'type': 'gameState', 'moves': '', 'wtime': 180000, 'btime': 180000,
-                  'winc': 2000, 'binc': 2000, 'status': 'started'},
-    }).encode()
+def playing(fen, color, last_move, status, secs, opp='opponent', myturn=False):
+    return {'gameId': 'simgame1', 'fen': fen, 'color': color, 'lastMove': last_move,
+            'status': {'id': 20, 'name': status}, 'isMyTurn': myturn, 'secondsLeft': secs,
+            'opponent': {'username': opp}}
 
 
-def state(moves, status='started', winner=None):
-    ev = {'type': 'gameState', 'moves': moves, 'wtime': 175000, 'btime': 178000,
-          'winc': 2000, 'binc': 2000, 'status': status}
-    if winner:
-        ev['winner'] = winner
-    return json.dumps(ev).encode()
+FEN0 = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+FEN_E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
+FEN_E4_E5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2'
+FEN_E4_E5_F3 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPPP1PP/RNBQKB1R b KQkq - 1 2'
 
 
 def main():
     posted = []
-
-    def fake_move(token, gid, uci):
-        posted.append((gid, uci))
-        return 200
-
     lichess.account = lambda token: (200, {'username': 'tester'})
-    lichess.seek = lambda token, color='random', time=3, increment=2, rated=False: (200, {'gameId': 'simgame1'})
-    lichess.move = fake_move
+    lichess.move = lambda token, gid, uci: posted.append((gid, uci)) or 200
     lichess.resign = lambda token, gid: 200
+    lichess.abort = lambda token, gid: 200
+    lichess.draw_offer = lambda token, gid: 200
 
-    steps = [
-        ('line', game_full()),
-        ('line', state('e2e4')),          # opponent (white) moved -> our turn
-        ('press', 'I'),                   # select e7 (cursor starts on own e-pawn)
-        ('press', 'W'), ('press', 'W'),    # cursor up to e5 in flipped view
-        ('press', 'I'),                   # confirm -> POST e7e5
-        ('line', b'{"type":"chatLine","username":"opponent","text":"gl"}'),  # harmless filler
-        ('line', state('e2e4 e7e5')),
-        ('line', state('e2e4 e7e5 g1f3')),
-        ('line', state('e2e4 e7e5 g1f3', status='resign', winner='black')),
-        ('press', 'J'),                   # leave result screen
-    ]
-    pump = Pump(steps)
-    lichess.game_stream = lambda token, gid: (FakeStream(pump), FakeRaw())
+    # one scripted nowPlaying state per poll; game() polls every loop iteration
+    # because we advance the fake clock by 2s per call
+    states = (
+        [{'nowPlaying': [playing(FEN0, 'black', '', 'started', 180, myturn=False)]}]
+        + [{'nowPlaying': [playing(FEN_E4, 'black', 'e2e4', 'started', 178 - i, myturn=True)]} for i in range(3)]
+        + [{'nowPlaying': [playing(FEN_E4_E5, 'black', 'e7e5', 'started', 174, myturn=False)]},
+           {'nowPlaying': [playing(FEN_E4_E5_F3, 'black', 'g1f3', 'started', 173, myturn=True)]},
+           {'nowPlaying': [playing(FEN_E4_E5_F3, 'black', 'g1f3', 'resigned', 172)]}]
+    )
+    # black cursor starts (3,6)=e2 view; e7 pawn is (3,1): W x5, I select, S x2 -> e5, I post
+    # snap-in: one W jumps cursor (3,6)->e7, I selects, S,S -> e5, I posts e7e5
+    # black start cursor (3,6) is already e7: I select, S snaps to e5, I posts e7e5
+    presses = [None, 'I', 'S', 'I', None, None, 'J']
+    state_q = list(states)
+    press_q = list(presses)
+
+    def fake_api_json(method, path, **kw):
+        assert path == '/api/account/playing', path
+        return 200, state_q.pop(0) if state_q else states[-1]
+
+    mp_app.net.api_json = fake_api_json
+
+    clock = [0.0]
+
+    def fake_monotonic():
+        clock[0] += 2.0
+        return clock[0]
+
+    mp_app.monotonic = fake_monotonic
+
+    class FakeButtons:
+        def pressed(self):
+            if press_q:
+                p = press_q.pop(0)
+                return {p} if p else set()
+            return set()
+
+        def held(self, n):
+            return False
+
+        def repeat(self, n, rate=0.11):
+            return False
+
+        def clear(self):
+            pass
 
     a = mp_app.App()
-    # capture rendered text
     texts = []
     orig_text = a.disp.text
-    a.disp.text = lambda s, x, y, c, scale=1, **kw: (texts.append(str(s)), orig_text(s, x, y, c, scale, **kw))[1]
-    a.btn = FakeButtons(pump)
+
+    def cap(s, x, y, c, scale=1, **kw):
+        texts.append(str(s))
+        return orig_text(s, x, y, c, scale, **kw)
+
+    a.disp.text = cap
+    a.btn = FakeButtons()
     a.username = 'tester'
-
-    try:
-        a.game('simgame1')
-    except SimEnd:
-        pass
-
-    assert posted == [('simgame1', 'e7e5')], 'posted moves: %r' % posted
-    flat = ' | '.join(texts)
-    assert 'MYMOVE' in flat, 'game screen never showed MYMOVE: %s' % flat[-300:]
-    assert mp_app.END_STATUS['resign'] == 'RESIGN'
-    print('SIM OK: posted=%r, board rendered our turn (MY MOVE seen)' % (posted,))
-    print('last texts:', texts[-6:])
+    a.game('simgame1', 3, 2)
+    assert posted == [('simgame1', 'e7e5')], 'posted: %r' % posted
+    assert any('MYMOVE' in t for t in texts), 'MYMOVE not rendered'
+    assert any('YOU' in t for t in texts), 'result screen missing: %r' % texts[-8:]
+    print('SIM OK: posted=%r, result screen seen' % (posted,))
+    print('last texts:', texts[-8:])
 
 
 if __name__ == '__main__':
