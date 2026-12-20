@@ -109,6 +109,22 @@ try:
 except Exception:
     pass
 
+def _pin(n):
+    global TLSRES
+    try:
+        TLSRES=bytearray(n); return True
+    except MemoryError:
+        return False
+
+# Payload ist klein genug (~85KB RAM): TLS-Reserve VOR dem Streaming pinnen,
+# damit der Handshake spaeter einen grossen kontiguierlichen Block hat.
+# OOMt das Streaming doch (Soft-Reset-Heaps), faellt der except-Zweig die Reserve
+# wieder und streamt ohne Pin.
+for _n in (49152,32768,24576,16384):
+    if _pin(_n): break
+try: print('tls reserve (pre):', len(TLSRES) if TLSRES else 0, 'free', gc.mem_free())
+except Exception: pass
+
 try:
     _stream_payload()
     print('payload loaded OK')
@@ -129,13 +145,6 @@ except Exception as _e:
     except Exception: pass
     print('BOOT: payload exec failed:', _e)
     _show_boot_error(_e)
-
-def _pin(n):
-    global TLSRES
-    try:
-        TLSRES=bytearray(n); return True
-    except MemoryError:
-        return False
 
 # soft-reset boot (or reserve dropped): pin whatever fits after streaming
 if globals().get('TLSRES', None) is None:

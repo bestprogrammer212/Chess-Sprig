@@ -584,6 +584,10 @@ def _open_socket(timeout):
 		SCRATCH=_A;gc.collect()
 	print('net: getaddrinfo',HOST)
 	C=_A
+	try:
+		_dc=open('/dnscache').read().split()
+		if len(_dc)>=2 and _dc[0]==HOST:C=[(_dc[1],443)];print('net: using cached ip',_dc[1])
+	except Exception:0
 	# resolver order: current (DHCP) resolver first, then public resolvers;
 	# each tried twice because the DHCP resolver flakes with -2 but works again later
 	_cur=getattr(wifi.radio,'dns',None)
@@ -595,8 +599,8 @@ def _open_socket(timeout):
 			except Exception:0
 	for _s in('1.1.1.1','8.8.8.8','9.9.9.9'):
 		if(_s,)not in _srvs:_srvs.append((_s,))
-	for _i,_srv in enumerate(_srvs):
-		for _try in range(4):
+	for _i,_srv in enumerate(_srvs if C is _A else []):
+		for _try in range(2):
 			try:
 				try:wifi.radio.dns=_srv
 				except Exception:0
@@ -618,14 +622,16 @@ def _open_socket(timeout):
 		A=_A;B=_A
 		try:
 			gc.collect();A=POOL.socket(POOL.AF_INET,POOL.SOCK_STREAM);gc.collect()
-			try:gc.collect();B=SSLCTX.wrap_socket(A,server_hostname=HOST)
+			# connect TCP first (blocking with timeout), THEN wrap: wrap-then-connect
+			# runs the handshake non-blocking on CP10 and dies with ECONNABORTED
+			A.settimeout(timeout);A.connect(C[ct%len(C)]);print('net: addr',C[ct%len(C)])
+			try:B=SSLCTX.wrap_socket(A,server_hostname=HOST)
 			except (OSError,TypeError):
-				try:A.close()
-				except Exception:0
-				gc.collect();A=POOL.socket(POOL.AF_INET,POOL.SOCK_STREAM);gc.collect();B=SSLCTX.wrap_socket(A)
+				B=SSLCTX.wrap_socket(A)
 			A=_A
-			B.settimeout(timeout);B.connect(C[ct%len(C)]);print('net: addr',C[ct%len(C)])
 			print('net: connected');_repin()
+			try:open('/dnscache','w').write(HOST+' '+C[ct%len(C)][0])
+			except Exception:0
 			if BMP is _A:
 				try:init_display()
 				except Exception as E:print('net: display re-init deferred:',E)
