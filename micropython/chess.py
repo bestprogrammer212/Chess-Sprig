@@ -269,9 +269,11 @@ def outcome(st):
         return 'draw50', None
     pieces = [p for p in st[0] if p]
     if all(p.upper() in ('K', 'B', 'N') for p in pieces):
-        if len(pieces) <= 3:
-            return 'insufficient', None
-        if len(pieces) == 4 and all(p.upper() == 'B' for p in pieces):
+        # unzureichendes Material: keine Bauern/Tuerme/Damen, pro Seite hoechstens
+        # 1 Leichtfigur (KBvK, KNvK, KBvKB, KBvKN ja; KNNvK nein - Matt moeglich)
+        wmin = sum(1 for p in pieces if p.isupper() and p != 'K')
+        bmin = sum(1 for p in pieces if p.islower() and p != 'k')
+        if wmin <= 1 and bmin <= 1:
             return 'insufficient', None
     return None
 
@@ -406,6 +408,9 @@ class ChessGame:
 def pgn_moves(pgn):
     """Extract SAN move tokens from a PGN movetext (strips headers, comments,
     variations, NAGs, move numbers, results)."""
+    # ';' Zeilenkommentare: ab ';' bis Zeilenende verwerfen (vor dem Tokenisieren,
+    # damit Klammern im Kommentar das Variations-Tracking nicht stoeren)
+    pgn = '\n'.join(l.split(';', 1)[0] for l in pgn.split('\n'))
     out = []
     chars = []
     depth = 0
@@ -438,8 +443,8 @@ def pgn_moves(pgn):
             continue
         if t.startswith('$'):
             continue
-        if t.rstrip('.').isdigit() and set(t) <= set('0123456789.'):
-            continue
+        # Zugnummern ohne Leerzeichen ("1.e4", "1...e5"): fuehrende Ziffern/Punkte strippen
+        t = t.lstrip('0123456789.')
         if t.endswith('...') or t.endswith('..'):
             t = t.rstrip('.')
         if t:
@@ -450,6 +455,9 @@ def pgn_moves(pgn):
 def pgn_games(pgn_text):
     """Split a multi-game PGN export into (headers dict, san moves list) per game."""
     games = []
+    if '[Event ' not in pgn_text:
+        # headerloses PGN: gesamter Text ist eine einzige Partie (Header {})
+        return [({}, pgn_moves(pgn_text))]
     chunks = pgn_text.split('[Event ')
     for ch in chunks[1:]:
         headers = {}

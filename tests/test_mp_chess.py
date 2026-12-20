@@ -62,6 +62,63 @@ class MpChessTests(unittest.TestCase):
         self.assertEqual(g2.board[chess.name_sq('g1')], 'K')
         self.assertEqual(g2.board[chess.name_sq('f1')], 'R')
 
+    def test_pgn_moves_compact_numbering(self):
+        # Zugnummern ohne Leerzeichen ("1.e4", "1...e5") muessen gestrippt werden
+        self.assertEqual(chess.pgn_moves('1.e4 c5 2.Nf3 d6'), ['e4', 'c5', 'Nf3', 'd6'])
+        self.assertEqual(chess.pgn_moves('1...e5 2.Nf3 Nc6 1-0'), ['e5', 'Nf3', 'Nc6'])
+
+    def test_pgn_moves_semicolon_comment(self):
+        pgn = '1. e4 e5 ; Kommentar (mit Klammern) bis Zeilenende\n2. Nf3 2...Nc6 1-0'
+        self.assertEqual(chess.pgn_moves(pgn), ['e4', 'e5', 'Nf3', 'Nc6'])
+
+    def test_pgn_moves_keeps_existing_features(self):
+        pgn = ('[Event "Casual"]\n\n1. e4 {king pawn} e5 (1... c5 2. Nf3) '
+               '2. Nf3 $1 Nc6 1/2-1/2')
+        self.assertEqual(chess.pgn_moves(pgn), ['e4', 'e5', 'Nf3', 'Nc6'])
+
+    def test_pgn_games_headerless(self):
+        # PGN ohne '[Event ']-Header: gesamter Text ist eine Partie
+        games = chess.pgn_games('1. e4 e5 2. Nf3 Nc6 1-0')
+        self.assertEqual(len(games), 1)
+        headers, moves = games[0]
+        self.assertEqual(headers, {})
+        self.assertEqual(moves, ['e4', 'e5', 'Nf3', 'Nc6'])
+        # mit Headern weiter wie bisher
+        games2 = chess.pgn_games('[Event "A"]\n\n1. e4 c5\n\n[Event "B"]\n\n1. d4 d5')
+        self.assertEqual(len(games2), 2)
+        self.assertEqual(games2[0][0].get('Event'), 'A')
+        self.assertEqual(games2[0][1], ['e4', 'c5'])
+        self.assertEqual(games2[1][0].get('Event'), 'B')
+        self.assertEqual(games2[1][1], ['d4', 'd5'])
+
+    def test_san_to_move_annotation_suffix(self):
+        st = chess.parse_fen(chess.STARTPOS)
+        mv = chess.san_to_move(st, 'Nf3!?')
+        self.assertIsNotNone(mv)
+        self.assertEqual(mv, (chess.name_sq('g1'), chess.name_sq('f3'), '', 0))
+        self.assertEqual(chess.san_of(st, mv), 'Nf3')
+        self.assertIsNotNone(chess.san_to_move(st, 'Nf3?'))
+        self.assertIsNotNone(chess.san_to_move(st, 'e4!'))
+
+    def test_outcome_insufficient_material(self):
+        insuff = [
+            '8/8/8/8/8/8/8/K6k w - - 0 1',    # KVKV
+            '8/8/8/8/8/8/8/KB5k w - - 0 1',   # KBvK
+            '8/8/8/8/8/8/8/KN5k w - - 0 1',   # KNvK
+            '8/8/8/8/8/8/8/KB4kb w - - 0 1',  # KBvKb
+            '8/8/8/8/8/8/8/KB4kn w - - 0 1',  # KBvKN
+        ]
+        for fen in insuff:
+            with self.subTest(fen=fen):
+                self.assertEqual(chess.outcome(chess.parse_fen(fen)), ('insufficient', None))
+        # KNNvK: Matt moeglich -> KEIN insufficient
+        self.assertIsNone(chess.outcome(chess.parse_fen('8/8/8/8/8/8/8/KNN4k w - - 0 1')))
+        # zwei Leichtfiguren auf einer Seite -> auch nicht insufficient
+        self.assertIsNone(chess.outcome(chess.parse_fen('8/8/8/8/8/8/8/KNN3kn w - - 0 1')))
+        # Turm/Dame/Bauer vorhanden -> nicht insufficient
+        self.assertIsNone(chess.outcome(chess.parse_fen('8/8/8/8/8/8/8/KR5k w - - 0 1')))
+        self.assertIsNone(chess.outcome(chess.parse_fen('8/8/8/8/8/8/8/KP5k w - - 0 1')))
+
 
 if __name__ == '__main__':
     unittest.main()

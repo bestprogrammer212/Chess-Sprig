@@ -52,3 +52,26 @@ def abort(token, game_id):
     status, _ = net.request('POST', '/api/board/game/%s/abort' % game_id,
                             body=b'', token=token, ctype='text/plain')
     return status
+
+
+def seek_cancel(token):
+    """POST /api/board/seek/cancel -> status. Cancels a running lobby seek."""
+    status, _ = net.request('POST', '/api/board/seek/cancel',
+                            body=b'', token=token, ctype='text/plain')
+    return status
+
+
+def draw_offer(token, game_id):
+    """POST /api/board/game/{id}/draw/yes -> status. Offers a draw; if the opponent
+    already offered, this accepts it."""
+    status, _ = net.request('POST', '/api/board/game/%s/draw/yes' % game_id,
+                            body=b'', token=token, ctype='text/plain')
+    return status
+
+
+def chat(token, game_id, text, room='player'):
+    """POST /api/board/game/{id}/chat -> status."""
+    body = 'room=%s&text=%s' % (room, text)
+    status, _ = net.request('POST', '/api/board/game/%s/chat' % game_id,
+                            body=body, token=token)
+    return status

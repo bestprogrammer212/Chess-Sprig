@@ -328,6 +328,7 @@ def open_stream(path, token=None, host=HOST, poll_timeout=0.1):
     ss.write(req.encode())
     status, headers = _read_headers(ss)
     if status != 200:
+        _stream_bufs.pop(id(ss), None)  # Socket wird geschlossen -> Puffer freigeben
         try:
             ss.close()
             raw.close()
@@ -346,8 +347,12 @@ def stream_line(ss):
         errno = e.args[0] if e.args else None
         if errno in (11, 110, -110, 'readline timeout') or str(e) == 'readline timeout':
             return None
+        # fataler Fehler: Puffer freigeben, BEVOR die Exception geworfen wird,
+        # sonst Leak + id-Reuse-Kollision (korruptes JSON) nach Reconnect
+        _stream_bufs.pop(id(ss), None)
         raise
     if not line:
+        _stream_bufs.pop(id(ss), None)
         raise OSError('stream closed')
     line = line.strip()
     return line if line else None

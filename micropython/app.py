@@ -39,6 +39,15 @@ TIMES = [('Bullet 1+0', 1, 0), ('Blitz 3+0', 3, 0), ('Blitz 3+2', 3, 2), ('Blitz
          ('Rapid 10+0', 10, 0), ('Rapid 15+10', 15, 10), ('Classical 30+0', 30, 0)]
 
 
+
+def _heap_k():
+    """Free heap in KB (0 on CPython tests)."""
+    try:
+        return gc.mem_free() // 1024
+    except Exception:
+        return 0
+
+
 def fmt_clock(ms):
     ms = max(0, int(ms))
     return '%d:%02d' % (ms // 60000, (ms // 1000) % 60)
@@ -57,7 +66,7 @@ class App:
         d.fill(D.OUTLINE)
         d.text('CHESS-SPRIG', 22, 30, D.ACCENT, scale=2)
         d.text('MicroPython', 34, 52, D.TEXT, scale=1)
-        d.text('heap %dK' % (gc.mem_free() // 1024), 40, 70, D.DIM)
+        d.text('heap %dK' % _heap_k(), 40, 70, D.DIM)
         d.text('lichess.org', 46, 84, D.DIM)
         d.show()
         time.sleep(1.2)
@@ -66,13 +75,16 @@ class App:
         d = self.disp
         d.fill(D.PANEL)
         d.rect(2, 2, D.W - 4, D.H - 4, D.DIM)
-        d.text(title[:13], max(4, (160 - len(title[:13]) * 12) // 2), 8, D.ACCENT, scale=2)
-        y = 30
+        d.rect(3, 3, D.W - 6, D.H - 6, D.DIM)
+        # title bar
+        d.fill_rect(4, 4, D.W - 8, 17, D.OUTLINE)
+        d.textc(title[:13], 8, D.ACCENT, scale=2)
+        y = 32
         for ln in lines[:9]:
-            d.text(str(ln)[:24], 6, y, D.TEXT)
+            d.text(str(ln)[:24], 8, y, D.TEXT)
             y += 10
         if footer:
-            d.text(footer[:26], 6, D.H - 10, D.DIM)
+            d.text(footer[:26], 8, D.H - 11, D.DIM)
         d.show()
         if wait:
             t0 = monotonic()
@@ -83,28 +95,71 @@ class App:
             while not self.btn.pressed():
                 time.sleep(0.03)
 
-    def menu(self, title, items, footer='W/S choose  I ok'):
-        sel = 0
+    def confirm(self, title, lines):
+        """Modal yes/no popup over the current frame. Returns True on I, False on J."""
+        d = self.disp
+        d.fill_rect(14, 38, D.W - 28, 52, D.PANEL)
+        d.rect(14, 38, D.W - 28, 52, D.ACCENT)
+        d.rect(15, 39, D.W - 30, 50, D.ACCENT)
+        d.textc(title[:14], 44, D.ACCENT)
+        for i, ln in enumerate(lines[:2]):
+            d.text(str(ln)[:22], 22, 58 + i * 10, D.TEXT)
+        d.text('I ja  J nein', 22, 80, D.DIM)
+        d.show()
+        self.btn.clear()
         while True:
+            pr = self.btn.pressed()
+            if 'I' in pr:
+                return True
+            if 'J' in pr:
+                return False
+            time.sleep(0.03)
+
+    def menu(self, title, items, icons=None, footer='W/S  I ok  J back'):
+        """Scrollable menu with header bar, piece icons and heap footer.
+        Returns selected index, or None on J (back)."""
+        ROWH = 16
+        Y0 = 20
+        MAXV = 6                      # visible rows (20..116), footer at 119
+        n = len(items)
+        sel = 0
+        scroll = 0
+        while True:
+            if sel < scroll:
+                scroll = sel
+            if sel >= scroll + MAXV:
+                scroll = sel - MAXV + 1
             d = self.disp
             d.fill(D.OUTLINE)
-            d.text(title[:26], max(2, (160 - len(title[:26]) * 6) // 2), 4, D.ACCENT, scale=1)
-            d.fill_rect(0, 16, D.W, 1, D.DIM)
-            y = 22
-            for i, it in enumerate(items):
+            # header bar
+            d.fill_rect(0, 0, D.W, 17, D.PANEL)
+            d.textc(title[:18], 5, D.ACCENT)
+            d.fill_rect(0, 17, D.W, 1, D.DIM)
+            if scroll > 0:
+                d.text('^', D.W - 9, 5, D.ACCENT)
+            # rows
+            for i in range(scroll, min(n, scroll + MAXV)):
+                y = Y0 + (i - scroll) * ROWH
                 if i == sel:
-                    d.fill_rect(0, y - 1, D.W, 9, D.ACCENT)
-                    d.text('>' + str(it)[:24], 4, y, D.TEXT)
+                    d.fill_rect(0, y, D.W, ROWH - 2, D.ACCENT)
+                    tc = D.OUTLINE
                 else:
-                    d.text(' ' + str(it)[:24], 4, y, D.DIM)
-                y += 10
-            d.text(footer[:26], 4, D.H - 9, D.DIM)
+                    tc = D.TEXT
+                if icons and i < len(icons) and icons[i]:
+                    display.draw_piece(d, icons[i], 3, y)
+                d.text(str(items[i])[:19], 23, y + 5, tc)
+            # footer: legend + heap + scroll arrow
+            d.fill_rect(0, D.H - 9, D.W, 1, D.DIM)
+            d.text(footer[:21], 3, D.H - 8, D.DIM)
+            if scroll + MAXV < n:
+                d.text('v', D.W - 8, D.H - 8, D.ACCENT)
+            d.text('%dK' % _heap_k(), D.W - 22, D.H - 8, D.DIM)
             d.show()
             pr = self.btn.pressed()
             if 'W' in pr or (self.btn.held('W') and self.btn.repeat('W')):
-                sel = (sel - 1) % len(items)
+                sel = (sel - 1) % n
             elif 'S' in pr or (self.btn.held('S') and self.btn.repeat('S')):
-                sel = (sel + 1) % len(items)
+                sel = (sel + 1) % n
             elif 'I' in pr:
                 return sel
             elif 'J' in pr:
@@ -132,7 +187,7 @@ class App:
             st, user = None, None
         if st == 200 and user:
             self.username = str(user.get('username') or user.get('id') or '').lower()
-            self.status('LOGIN OK', [self.username[:20], 'heap %dK' % (gc.mem_free() // 1024)], wait=1.5)
+            self.status('LOGIN OK', [self.username[:20], 'heap %dK' % _heap_k()], wait=1.5)
         else:
             self.status('LOGIN FAIL', ['HTTP %s' % st, 'check token', 'scope board:play'], wait=3)
 
@@ -155,27 +210,32 @@ class App:
     def menu_loop(self):
         while True:
             self._ensure_wifi()
-            items = (['Local 2P']
-                     + ['%s%s' % (t[0], ' vsBot' if t[1] < 8 else '') for t in TIMES]
-                     + ['Bot Level L%d' % self.bot_level, 'Training', 'TV', 'My games', 'Profile', 'Reboot'])
-            sel = self.menu('CHESS-SPRIG', items)
+            sel = self.menu('CHESS-SPRIG',
+                            ['Local 2P', 'Online', 'Bot', 'Training', 'TV', 'My games', 'Profile', 'Reboot'],
+                            icons=['P', 'N', 'q', 'B', 'R', 'K', 'k', 'r'])
             if sel is None:
                 continue
-            if sel == 0:
+            tag = ['local', 'online', 'bot', 'puzzle', 'tv', 'games', 'profile', 'reboot'][sel]
+            if tag == 'local':
                 self.local_game()
-                continue
-            if 1 <= sel <= len(TIMES):
-                _, tc, inc = TIMES[sel - 1]
-                self.play(tc, inc, 'random', vs_bot=(tc < 8))
-                continue
-            base = 1 + len(TIMES)
-            if sel == base:  # cycle bot level 1..8
-                self.bot_level = self.bot_level % 8 + 1
-                continue
-            tag = ['puzzle', 'tv', 'games', 'profile', 'reboot'][sel - base - 1]
-            if tag == 'reboot':
-                import machine
-                machine.reset()
+            elif tag == 'online':
+                items = [t[0] for t in TIMES] + ['Back']
+                s2 = self.menu('ONLINE', items, icons=['P'] * len(TIMES) + [None])
+                if s2 is None or s2 == len(TIMES):
+                    continue
+                _, tc, inc = TIMES[s2]
+                self.play(tc, inc, 'random', vs_bot=False)
+            elif tag == 'bot':
+                fast = [t for t in TIMES if t[1] < 8]
+                items = [t[0] for t in fast] + ['Level L%d' % self.bot_level, 'Back']
+                s2 = self.menu('VS BOT', items, icons=['P'] * len(fast) + ['q', None])
+                if s2 is None or s2 == len(items) - 1:
+                    continue
+                if s2 == len(fast):  # cycle bot level 1..8
+                    self.bot_level = self.bot_level % 8 + 1
+                    continue
+                _, tc, inc = fast[s2]
+                self.play(tc, inc, 'random', vs_bot=True)
             elif tag == 'puzzle':
                 self.puzzle()
             elif tag == 'tv':
@@ -184,6 +244,9 @@ class App:
                 self.my_games()
             elif tag == 'profile':
                 self.profile()
+            elif tag == 'reboot':
+                import machine
+                machine.reset()
 
     # ---------- game ----------
     def play(self, tc, inc, color, vs_bot=False):
@@ -216,17 +279,47 @@ class App:
                 return
         else:
             t0 = monotonic()
+            self.btn.clear()
             while monotonic() - t0 < 240:
                 gid = lichess.my_game(TOKEN)
                 if gid:
                     break
-                self.status('WAITING', ['%d+%d %s' % (tc, inc, color), 'opponent...', '%ds' % int(monotonic() - t0)], wait=1.0)
+                self.status('WAITING', ['%d+%d %s' % (tc, inc, color), 'opponent...',
+                                        '%ds' % int(monotonic() - t0)], wait=0.5,
+                            footer='J: cancel seek')
                 if 'J' in self.btn.pressed():
+                    try:
+                        lichess.seek_cancel(TOKEN)
+                    except Exception as e:
+                        print('seek cancel err', e)
+                    self.status('CANCELED', ['seek aborted', 'J: menu'], wait=0)
                     return
             if not gid:
                 self.status('NO MATCH', ['timeout 240s', 'J: menu'], wait=0)
                 return
         self.game(gid)
+
+    def _snap_target(self, game, cursor, selected, df, dr, flipped, white_owns):
+        """Snap-in cursor: jump to the next interesting square in direction (df, dr)
+        (cyclic over the ray). Nothing selected -> nearest own piece;
+        piece selected -> nearest legal move target of that piece."""
+        cx, cy = cursor
+        if selected is not None:
+            frm = selected[1]
+            targets = [m[1] for m in game.legal() if m[0] == frm]
+        else:
+            targets = None
+        for step in range(1, 9):
+            nx = (cx + df * step) % 8
+            ny = (cy + dr * step) % 8
+            sq = self._cursor_sq((nx, ny), flipped)
+            if targets is None:
+                pc = game.board[sq]
+                if pc and (pc.isupper() == white_owns):
+                    return (nx, ny)
+            elif sq in targets:
+                return (nx, ny)
+        return cursor
 
     def game(self, gid):
         d = self.disp
@@ -244,33 +337,57 @@ class App:
         selected = None
         flip = False
         promo = None      # [idx, frm, to] while promotion dialog open
+        opt = False       # K options popup open
+        chat = ''         # last chat line (panel)
+        draw_offered = False
         dirty = True
         last_second = -1
         blink = True
         blink_t = 0.0
+        fails = 0
+
+        def close_stream():
+            nonlocal ss, raw
+            if ss:
+                try:
+                    ss.close()
+                except Exception:
+                    pass
+            if raw:
+                try:
+                    raw.close()
+                except Exception:
+                    pass
+            ss = None
+            raw = None
+
         while True:
             # (re)open stream
             if ss is None:
                 try:
                     ss, raw = lichess.game_stream(TOKEN, gid)
+                    fails = 0
                 except Exception as e:
                     print('stream err', e)
-                    self.status('STREAM ERR', [str(e)[:22]], wait=1.5)
-                    time.sleep(1)
+                    fails += 1
+                    if 'J' in btn.pressed() or fails > 6:
+                        close_stream()
+                        self.status('STREAM FAIL', [str(e)[:22], 'J: menu'], wait=0)
+                        return
+                    self.status('STREAM ERR', [str(e)[:22], 'retry %d/6' % fails], wait=1.0)
+                    time.sleep(0.5)
                     continue
             # read one event (short timeout -> we also poll buttons)
             try:
                 line = net.stream_line(ss)
             except OSError as e:
                 print('stream lost', e)
-                try:
-                    ss.close()
-                    raw.close()
-                except Exception:
-                    pass
-                ss = None
-                raw = None
+                close_stream()
                 gc.collect()
+                fails += 1
+                if 'J' in btn.pressed() or fails > 6:
+                    self.status('STREAM LOST', ['J: menu'], wait=0)
+                    return
                 self._ensure_wifi()
                 time.sleep(0.5)
                 continue
@@ -300,6 +417,8 @@ class App:
                             mycolor = 'w' if names['w'].lower() != self.username else 'b'
                         # flipped view (black at bottom): screen(c,r) -> file=7-c, rank=7-r
                         cursor = (4, 6) if mycolor == 'w' else (3, 6)  # own e-pawn
+                        draw_offered = bool((st0.get('wDraw') and mycolor == 'b')
+                                            or (st0.get('bDraw') and mycolor == 'w'))
                         dirty = True
                     elif t == 'gameState' and game is not None:
                         game.set_moves(ev.get('moves', '').split())
@@ -307,6 +426,13 @@ class App:
                         ts = monotonic()
                         status = ev.get('status', status)
                         winner = ev.get('winner', winner)
+                        if 'wDraw' in ev or 'bDraw' in ev:
+                            draw_offered = bool((ev.get('wDraw') and mycolor == 'b')
+                                                or (ev.get('bDraw') and mycolor == 'w'))
+                        dirty = True
+                    elif t == 'chatLine':
+                        chat = ('%s:%s' % (str(ev.get('username') or '?')[:2],
+                                           str(ev.get('text') or '')))[:6]
                         dirty = True
             # ---- input ----
             pr = btn.pressed()
@@ -337,36 +463,60 @@ class App:
                     promo = None
                     selected = None
                     dirty = True
+            elif opt:
+                # K options popup: I=resign/abort, L=draw offer, J/K=close
+                if 'I' in pr:
+                    opt = False
+                    if status == 'created':
+                        lichess.abort(TOKEN, gid)
+                        self.flash('ABORT')
+                    else:
+                        lichess.resign(TOKEN, gid)
+                        self.flash('RESIGN')
+                    dirty = True
+                elif 'L' in pr:
+                    opt = False
+                    lichess.draw_offer(TOKEN, gid)
+                    self.flash('DRAW?')
+                    dirty = True
+                elif 'J' in pr or 'K' in pr:
+                    opt = False
+                    dirty = True
             else:
+                if 'K' in pr and status in ('started', 'created'):
+                    opt = True
+                    dirty = True
                 if 'J' in pr:
                     if selected is not None:
                         selected = None
                         dirty = True
+                    elif self.confirm('LEAVE GAME?', ['I: resign+leave', 'J: cancel']):
+                        close_stream()
+                        try:
+                            if status == 'created':
+                                lichess.abort(TOKEN, gid)
+                            else:
+                                lichess.resign(TOKEN, gid)
+                        except Exception:
+                            pass
+                        return
                     else:
-                        break  # back to menu
+                        dirty = True
                 if 'L' in pr:
                     flip = not flip
                     dirty = True
-                if 'K' in pr and status in ('started', 'created'):
-                    lichess.resign(TOKEN, gid)
                 if game is not None and status in ('started', 'created') and game.active == mycolor:
-                    c = cursor
-                    moved = False
+                    flipped = flip or mycolor == 'b'
                     for name, df, dr in (('A', -1, 0), ('D', 1, 0), ('W', 0, -1), ('S', 0, 1)):
                         if name in pr or (btn.held(name) and btn.repeat(name)):
-                            c = ((c[0] + df) % 8, (c[1] + dr) % 8)
-                            moved = True
-                    if moved:
-                        cursor = c
-                        dirty = True
+                            cursor = self._snap_target(game, cursor, selected, df, dr, flipped, mycolor == 'w')
+                            dirty = True
                     if 'I' in pr:
-                        sq = c[1] * 8 + c[0]  # screen row = board rank (top = rank 8)
-                        if flip or mycolor == 'b':
-                            sq = (7 - c[1]) * 8 + (7 - c[0])
+                        sq = self._cursor_sq(cursor, flipped)
                         if selected is None:
                             pc = game.board[sq]
                             if pc and (pc.isupper() == (mycolor == 'w')):
-                                selected = (c, sq)
+                                selected = (cursor, sq)
                                 dirty = True
                         else:
                             frm = selected[1]
@@ -387,14 +537,7 @@ class App:
                                 dirty = True
             # ---- game over? ----
             if status not in ('started', 'created', None) and game is not None:
-                if ss:
-                    try:
-                        ss.close()
-                        raw.close()
-                    except Exception:
-                        pass
-                    ss = None
-                    raw = None
+                close_stream()
                 if winner:
                     res = 'YOU WIN' if winner == mycolor else 'YOU LOSE'
                 else:
@@ -405,7 +548,7 @@ class App:
             # ---- render ----
             now = monotonic()
             sec = int(now)
-            if now - blink_t > 0.45:
+            if now - blink_t > 0.8:
                 blink = not blink
                 blink_t = now
                 dirty = True
@@ -413,7 +556,8 @@ class App:
                 last_second = sec
                 wt = wtime - (now - ts) * 1000 if game.active == 'w' else wtime
                 bt = btime - (now - ts) * 1000 if game.active == 'b' else btime
-                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink)
+                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink,
+                               chat=chat, draw_offered=draw_offered, opt=opt)
                 dirty = False
             time.sleep(0.02)
 
@@ -425,7 +569,8 @@ class App:
         time.sleep(0.8)
 
     # ---------- board rendering (same design as the original CircuitPython build) ----------
-    def draw_game(self, game, mycolor, cursor, selected, wtime, btime, status, names, flip, promo, blink):
+    def draw_game(self, game, mycolor, cursor, selected, wtime, btime, status, names, flip, promo, blink,
+                  chat='', draw_offered=False, opt=False):
         d = self.disp
         d.fill(D.PANEL)
         flipped = flip or mycolor == 'b'
@@ -454,6 +599,11 @@ class App:
                 if s == chk:
                     c = D.CHK
                 d.fill_rect(x, y, SQ, SQ, c)
+                # coordinates on the edges (file letter left column, rank number bottom row)
+                if tx == 0:
+                    d.text(chr(ord('a') + file), x + 1, y + 9, D.DIM, spacing=5)
+                if ty == 7:
+                    d.text(str(rank + 1), x + 11, y + 1, D.DIM, spacing=5)
                 if s in dots:
                     dotc = D.DARK if light else D.LIGHT
                     cx, cy = x + 8, y + 8
@@ -468,6 +618,10 @@ class App:
                             for dx in range(-3, 4):
                                 if dx * dx + dy * dy <= 9:
                                     d.pixel(cx + dx, cy + dy, dotc)
+                # selection highlight (2px frame)
+                if selected is not None and s == selected[1]:
+                    d.rect(x, y, SQ, SQ, D.ACCENT)
+                    d.rect(x + 1, y + 1, SQ - 2, SQ - 2, D.ACCENT)
                 pc = board[s]
                 if pc:
                     display.draw_piece(d, pc, x, y)
@@ -477,31 +631,57 @@ class App:
                         d.pixel(x + j, y + 15, D.GREEN)
                         d.pixel(x, y + j, D.GREEN)
                         d.pixel(x + 15, y + j, D.GREEN)
-        # side panel (x=128..159), same fields as the original
+        # side panel (x=128..159, 32px wide, 6 chars at spacing=5)
         d.fill_rect(128, 0, 32, D.H, D.PANEL)
+        d.fill_rect(128, 0, 1, D.H, D.DIM)
         top = names['b' if mycolor == 'w' else 'w'][:6]
         bot = names[mycolor][:6] if mycolor else '?'
         topclk = fmt_clock(btime if mycolor == 'w' else wtime)
         botclk = fmt_clock(wtime if mycolor == 'w' else btime)
-        st_txt = 'MYMOVE' if (game.active == mycolor and status == 'started') else ('OPP' if status == 'started' else END_STATUS.get(status, status or '')[:6])
-        d.text(top, 128, 2, D.DIM, spacing=5)
-        d.text(topclk, 128, 12, D.TEXT, spacing=5)
-        d.text(st_txt, 128, 26, D.GREEN if st_txt == 'MYMOVE' else D.DIM, spacing=5)
-        d.text('mv%d' % len(game.moves), 128, 38, D.DIM, spacing=5)
-        d.text(game.moves[-1][:6] if game.moves else '', 128, 50, D.ACCENT, spacing=5)
-        d.text(botclk, 128, 84, D.TEXT, spacing=5)
-        d.text(bot, 128, 96, D.DIM, spacing=5)
-        d.text('Kres', 128, 112, D.DIM, spacing=5)
+        if status == 'started':
+            st_txt = 'MYMOVE' if game.active == mycolor else 'OPP'
+        else:
+            st_txt = END_STATUS.get(status, status or '')[:6]
+        d.text(top, 130, 2, D.DIM, spacing=5)
+        d.text(topclk, 130, 11, D.TEXT, spacing=5)
+        d.fill_rect(130, 20, 28, 1, D.DIM)
+        d.text(st_txt, 130, 24, D.GREEN if st_txt == 'MYMOVE' else (D.ACCENT if draw_offered else D.DIM), spacing=5)
+        if draw_offered and status == 'started':
+            d.text('REMIS!', 130, 33, D.ACCENT, spacing=5)
+        d.text('mv%d' % len(game.moves), 130, 42, D.DIM, spacing=5)
+        d.text(game.moves[-1][:6] if game.moves else '', 130, 51, D.ACCENT, spacing=5)
+        if chat:
+            d.text(chat, 130, 60, D.LIGHT_HL, spacing=5)
+        d.fill_rect(130, 68, 28, 1, D.DIM)
+        d.text(botclk, 130, 72, D.TEXT, spacing=5)
+        d.text(bot, 130, 81, D.DIM, spacing=5)
+        d.fill_rect(130, 90, 28, 1, D.DIM)
+        d.text('K:opt', 130, 94, D.DIM, spacing=5)
+        d.text('L:flip', 130, 103, D.DIM, spacing=5)
+        d.text('J:menu', 130, 112, D.DIM, spacing=5)
         if promo is not None:
-            for ty2 in range(2, 6):
-                for tx2 in range(1, 7):
-                    d.fill_rect(tx2 * SQ, ty2 * SQ, SQ, SQ, D.PANEL)
+            # centered promotion popup
+            bx, by, bw, bh = 24, 40, 80, 48
+            d.fill_rect(bx, by, bw, bh, D.PANEL)
+            d.rect(bx, by, bw, bh, D.ACCENT)
+            d.rect(bx + 1, by + 1, bw - 2, bh - 2, D.ACCENT)
+            d.textc('Promote', by + 5, D.ACCENT)
             for e, pc in enumerate('QRBN'):
-                display.draw_piece(d, pc if mycolor == 'w' else pc.lower(), (1 + e) * SQ + 8, 2 * SQ + 8)
+                px = bx + 8 + e * 18
+                display.draw_piece(d, pc if mycolor == 'w' else pc.lower(), px, by + 16)
                 if e == promo[0]:
-                    bx, by = (1 + e) * SQ, 2 * SQ
-                    d.rect(bx, by, SQ, SQ, D.LIGHT_HL)
-            d.text('Promote', 40, 100, D.TEXT)
+                    d.rect(px - 1, by + 15, 18, 18, D.GREEN)
+            d.textc('I ok J no', by + 36, D.DIM)
+        if opt:
+            # centered options popup
+            bx, by, bw, bh = 20, 40, 104, 48
+            d.fill_rect(bx, by, bw, bh, D.PANEL)
+            d.rect(bx, by, bw, bh, D.ACCENT)
+            d.rect(bx + 1, by + 1, bw - 2, bh - 2, D.ACCENT)
+            d.textc('Optionen', by + 5, D.ACCENT)
+            d.text('I Aufgeben', bx + 8, by + 18, D.RED)
+            d.text('L Remis', bx + 8, by + 27, D.TEXT)
+            d.text('J Zuruck', bx + 8, by + 36, D.DIM)
         d.show()
 
 
@@ -537,11 +717,10 @@ class App:
                 selected = None
             else:
                 back = True
-        moved = False
         for name, df, dr in (('A', -1, 0), ('D', 1, 0), ('W', 0, -1), ('S', 0, 1)):
             if name in pr or (btn.held(name) and btn.repeat(name)):
-                cursor = ((cursor[0] + df) % 8, (cursor[1] + dr) % 8)
-                moved = True
+                # snap-in: jump to next own piece / legal target in that direction
+                cursor = self._snap_target(game, cursor, selected, df, dr, flipped, game.active == 'w')
         if 'I' in pr:
             sq = self._cursor_sq(cursor, flipped)
             if selected is None:
@@ -594,7 +773,7 @@ class App:
                     self.status(res, ['J: menu'], wait=0)
                     return
             now = monotonic()
-            if now - blink_t > 0.45:
+            if now - blink_t > 0.8:
                 blink = not blink
                 blink_t = now
                 dirty = True
@@ -641,9 +820,10 @@ class App:
                     if mv and want and chess.uci_of(mv) == want:
                         game.push_uci(uci)
                         dirty = True
-                        # auto-play the rest of the solution
+                        # auto-play the rest of the solution (bounded: break on illegal)
                         while len(game.moves) < len(sol):
-                            game.push_uci(sol[len(game.moves)])
+                            if not game.push_uci(sol[len(game.moves)]):
+                                break
                             self._render_board(game, game.active, cursor, None, None, flip, blink, names)
                             time.sleep(0.4)
                         solved = True
@@ -651,7 +831,7 @@ class App:
                         self.flash('WRONG')
                         dirty = True
                 now = monotonic()
-                if now - blink_t > 0.45:
+                if now - blink_t > 0.8:
                     blink = not blink
                     blink_t = now
                     dirty = True
@@ -707,7 +887,8 @@ class App:
                     if games:
                         h, san = games[0]
                         gid = h.get('GameId')
-                        if gid != last_gid or len(san) != (len(game.moves) if game else -1):
+                        if gid != last_gid or game is None:
+                            # new game: rebuild from scratch
                             last_gid = gid
                             game = chess.ChessGame()
                             for m in san:
@@ -715,7 +896,13 @@ class App:
                                     break
                             names = {'w': h.get('White', '?')[:10], 'b': h.get('Black', '?')[:10]}
                             dirty = True
-            if now - blink_t > 0.45:
+                        elif len(san) > len(game.moves):
+                            # same game, more moves: push only the new ones (incremental)
+                            while len(game.moves) < len(san):
+                                if not game.push_san(san[len(game.moves)]):
+                                    break
+                            dirty = True
+            if now - blink_t > 0.8:
                 blink = not blink
                 blink_t = now
                 dirty = True
@@ -756,6 +943,7 @@ class App:
         headers, san = gm
         names = {'w': headers.get('White', 'W')[:10], 'b': headers.get('Black', 'B')[:10]}
         idx = 0
+        game = chess.ChessGame()   # cached: forward = push, backward = rebuild (no O(n^2))
         flip = False
         blink = True
         blink_t = 0.0
@@ -769,26 +957,31 @@ class App:
                 dirty = True
             if 'D' in pr or (self.btn.held('D') and self.btn.repeat('D')):
                 if idx < len(san):
-                    idx += 1
-                    dirty = True
+                    if game.push_san(san[idx]):
+                        idx += 1
+                        dirty = True
             if 'A' in pr or (self.btn.held('A') and self.btn.repeat('A')):
                 if idx > 0:
                     idx -= 1
+                    game = chess.ChessGame()
+                    for m in san[:idx]:
+                        if not game.push_san(m):
+                            break
                     dirty = True
-            if 'S' in pr:  # auto-play
+            if 'S' in pr:  # auto-play to end
                 if idx < len(san):
+                    game = chess.ChessGame()
+                    for m in san:
+                        if not game.push_san(m):
+                            break
                     idx = len(san)
                     dirty = True
             now = monotonic()
-            if now - blink_t > 0.45:
+            if now - blink_t > 0.8:
                 blink = not blink
                 blink_t = now
                 dirty = True
             if dirty:
-                game = chess.ChessGame()
-                for m in san[:idx]:
-                    if not game.push_san(m):
-                        break
                 self._render_board(game, 'w', (4, 6), None, None, flip, blink, names,
                                    status='%s %d/%d' % (headers.get('Result', '*'), idx, len(san)))
                 dirty = False

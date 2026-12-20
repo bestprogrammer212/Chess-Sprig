@@ -347,6 +347,11 @@ class Display:
     def text_width(self, s, scale=1, spacing=6):
         return len(str(s)) * spacing * scale
 
+    def textc(self, s, y, c, scale=1, spacing=6):
+        """Horizontally centered text."""
+        s = str(s)
+        self.text(s, max(0, (W - len(s) * spacing * scale) // 2), y, c, scale=scale, spacing=spacing)
+
 
 def show_error(exc, tb_lines=()):
     """Red fatal-error screen (used by main.py)."""

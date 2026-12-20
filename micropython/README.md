@@ -127,3 +127,26 @@ anderen Landscape-Wert stellen (`0x60` <-> `0xA0`).
 - SPI-Display läuft mit 40 MHz (auf diesem Panel verifiziert). Wer testen will:
   `SPI_BAUD` in `display.py` auf `62_500_000` stellen — der Flush ist asynchron, ein
   Versuch ist also risikofrei (bei Bildfehlern zurück auf 40 MHz).
+
+## UX/Design (Menüs, Snap-in, Popups)
+
+- **Snap-in-Cursor**: WASD springt nicht mehr feldweise, sondern **von Figur zu Figur**
+  (eigene Figuren) bzw. **von legalem Ziel zu legalem Ziel** (Figur selektiert),
+  zyklisch in Bewegungsrichtung (`App._snap_target`).
+- **Menüs**: gruppierte Untermenüs (Online → Zeitkontrolle, Bot → Zeit + Level),
+  Scroll-Window mit `^`/`v`-Pfeilen (alle Einträge sichtbar), Header-Bar,
+  Figuren-Icons pro Eintrag, Footer mit Legende + freiem Heap.
+- **Im Spiel**: Selektiertes Feld bekommt einen 2px-Akzent-Rahmen, Brett-Koordinaten
+  (a–h/1–8) an den Rändern, Panel mit Trennlinien + Legende (`K:opt L:flip J:menu`),
+  Chat-Zeile im Panel, Remis-Angebot als `REMIS!`-Banner.
+- **Popups**: Promotion und Optionen (K: Aufgeben/Remis/Zurück) als zentrierte
+  Box mit Rahmen; J im Online-Spiel fragt erst `LEAVE GAME? I/J` und räumt auf
+  (resign/abort + Stream schließen). Klick auf K öffnet das Options-Popup statt
+  sofort aufzugeben.
+- **Lichess-Features**: Seek abbrechen (`POST /api/board/seek/cancel` auf J im
+  Warte-Screen), Remis anbieten/annehmen (`/draw/yes`), Abort vor Spielstart,
+  Chat empfangen (`chatLine`-Events).
+- **Bugs gefixt**: Puzzle-Auto-Play Endlosschleife, Stream-Puffer-Leak bei Reconnect
+  (`_stream_bufs`), game()-Hang bei Stream-Fehlern (J + Retry-Limit), PGN-Parser
+  (`1.e4`, `;`-Kommentare, headerloses PGN, `!?`-Suffix), insufficient material
+  (KBvKB/KNvKN), Replay/TV bauen das Brett nicht mehr bei jedem Schritt neu auf.

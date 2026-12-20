@@ -142,6 +142,21 @@ class MpNetTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(obj, {'gameId': 'x1'})
 
+    def test_stream_line_fatal_oserror_clears_buffer(self):
+        class ResetSock(FakeSock):
+            def read(self, n=-1):
+                raise OSError(104)  # ECONNRESET: fatal, kein Timeout/EAGAIN
+
+        net, _ = load_net(lambda: ResetSock())
+        ss = ResetSock()
+        # halbe Zeile liegt schon im Puffer (aus frueherem read)
+        net._stream_bufs[id(ss)] = b'{"type":"gameStart","id":"ab'
+        with self.assertRaises(OSError):
+            net.stream_line(ss)
+        # Puffer muss geleert sein: kein Leak, keine id-Reuse-Kollision nach Reconnect
+        self.assertNotIn(id(ss), net._stream_bufs)
+        self.assertEqual(net._stream_bufs, {})
+
 
 if __name__ == '__main__':
     unittest.main()
