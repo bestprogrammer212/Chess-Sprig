@@ -8,13 +8,15 @@ print('boot: free heap', gc.mem_free())
 try:
     import app
     app.main()
+except KeyboardInterrupt:
+    raise  # Ctrl-C must reach the REPL (MicroPython: KeyboardInterrupt is an Exception)
 except Exception as e:
-    import traceback
+    import sys
     print('FATAL:', e)
-    traceback.print_exc()
+    sys.print_exception(e)  # rp2 has no traceback module
     try:
         import display
-        display.show_error(e, traceback.format_exc().splitlines()[-8:])
+        display.show_error(e, [str(e)])
         time.sleep(20)  # leave the error on screen, then REPL
     except Exception:
         pass

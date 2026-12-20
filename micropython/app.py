@@ -1,5 +1,6 @@
 # app.py - Chess-Sprig MicroPython UI: menu, seek, live game over the Lichess Board API.
 import time
+from tutil import monotonic
 import gc
 import json
 
@@ -74,8 +75,8 @@ class App:
             d.text(footer[:26], 6, D.H - 10, D.DIM)
         d.show()
         if wait:
-            t0 = time.monotonic()
-            while time.monotonic() - t0 < wait:
+            t0 = monotonic()
+            while monotonic() - t0 < wait:
                 time.sleep(0.1)
         else:
             self.btn.clear()
@@ -115,12 +116,20 @@ class App:
         self.splash()
         if not TOKEN:
             self.status('NO TOKEN', ['set TOKEN in', 'config.py or', '/token.txt'], wait=4)
-        w = wifi_con.ensure(WIFI_SSID, WIFI_PASSWORD)
+        try:
+            w = wifi_con.ensure(WIFI_SSID, WIFI_PASSWORD)
+        except Exception as e:
+            print('wifi error', e)
+            w = None
         if w is None:
-            self.status('NO WIFI', ['check config.py', '/wifi.json'], wait=3)
+            self.status('NO WIFI', ['check config.py', 'WIFI_*'], wait=3)
         else:
             self.status('WIFI OK', [w.ifconfig()[0]], wait=1.0)
-        st, user = lichess.account(TOKEN)
+        try:
+            st, user = lichess.account(TOKEN)
+        except Exception as e:
+            print('account error', e)
+            st, user = None, None
         if st == 200 and user:
             self.username = str(user.get('username') or user.get('id') or '').lower()
             self.status('LOGIN OK', [self.username[:20], 'heap %dK' % (gc.mem_free() // 1024)], wait=1.5)
@@ -141,7 +150,11 @@ class App:
     # ---------- game ----------
     def play(self, tc, inc, color):
         self.status('SEEKING', ['%d+%d' % (tc, inc), color, 'waiting...'], wait=0.8)
-        st, body = lichess.seek(TOKEN, color=color, time=tc, increment=inc)
+        try:
+            st, body = lichess.seek(TOKEN, color=color, time=tc, increment=inc)
+        except Exception as e:
+            print('seek error', e)
+            st, body = None, None
         if st != 200 or not body or 'gameId' not in (body or {}):
             self.status('SEEK FAILED', ['HTTP %s' % st, str(body)[:22]], wait=3)
             return
@@ -202,7 +215,7 @@ class App:
                             names['w' if side == 'white' else 'b'] = str(p.get('name') or '?')
                         st0 = ev.get('state') or {}
                         wtime, btime = st0.get('wtime', 0), st0.get('btime', 0)
-                        ts = time.monotonic()
+                        ts = monotonic()
                         status = st0.get('status', 'started')
                         winner = st0.get('winner')
                         mycolor = None
@@ -217,7 +230,7 @@ class App:
                     elif t == 'gameState' and game is not None:
                         game.set_moves(ev.get('moves', '').split())
                         wtime, btime = ev.get('wtime', wtime), ev.get('btime', btime)
-                        ts = time.monotonic()
+                        ts = monotonic()
                         status = ev.get('status', status)
                         winner = ev.get('winner', winner)
                         dirty = True
@@ -314,7 +327,7 @@ class App:
                                   'vs %s' % names['b' if mycolor == 'w' else 'w'][:20], 'J: menu'], wait=0)
                 return
             # ---- render ----
-            now = time.monotonic()
+            now = monotonic()
             sec = int(now)
             if game is not None and (dirty or sec != last_second):
                 last_second = sec

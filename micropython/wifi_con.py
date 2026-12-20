@@ -1,6 +1,7 @@
 # wifi_con.py - WiFi connect for MicroPython on Pico W (CYW43).
 import network
 import time
+from tutil import monotonic
 import json
 
 _wlan = None
@@ -38,12 +39,12 @@ def connect(ssid, password, timeout=30):
             return w
     except Exception:
         pass
-    t0 = time.monotonic()
+    t0 = monotonic()
     try:
         w.connect(ssid, password)
     except Exception as e:
         print('wifi: connect() raised', e)
-    while time.monotonic() - t0 < timeout:
+    while monotonic() - t0 < timeout:
         try:
             if w.isconnected():
                 print('wifi: connected', w.ifconfig()[0])
