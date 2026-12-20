@@ -22,26 +22,50 @@ PIN_CS, PIN_DC, PIN_RST, PIN_BL = 20, 22, 26, 17
 MADCTL = 0x60
 COLSTART, ROWSTART = 0, 0
 
-# palette indices -> RGB565
-PAL = (
-    0x0000,  # 0 BLACK
-    0xFFFF,  # 1 WHITE
-    0xF6D6,  # 2 LIGHT square
-    0xB44C,  # 3 DARK square
-    0xFFE0,  # 4 HL yellow
-    0x07E0,  # 5 SEL green
-    0xF800,  # 6 RED
-    0x18E3,  # 7 PANEL gray
-    0x8410,  # 8 DIM
-    0xFC00,  # 9 ORANGE
-    0x051F,  # 10 BLUE
-    0xFFFF,  # 11 LIGHT_HL
-    0x07E0,  # 12 DARK_HL
-    0x7BEF,  # 13 BORDER
-    0xC618,  # 14 CREAM
-    0x03E0,  # 15 GREEN_DIM
-)
-BLACK, WHITE, LIGHT, DARK, HL, SEL, RED, PANEL, DIM, ORANGE, BLUE, LIGHT_HL, DARK_HL, BORDER, CREAM, GREEN = range(16)
+# palette indices -> RGB565 (same 16 colors as the original CircuitPython build,
+# converted from its RGB888 PALETTE_HEX so the design looks identical)
+PAL = (0x0000, 0xFFDF, 0xB596, 0x2105, 0x5ACC, 0x0000, 0xEF7A, 0x74AA,
+       0xF7AD, 0xBE48, 0xDA49, 0x85A9, 0xE28A, 0x2124, 0xFFFF, 0x9CD3)
+OUTLINE, WFILL, WSHADE, BFILL, BSHADE, _O5, LIGHT, DARK, LIGHT_HL, DARK_HL, CHK, ACCENT, RED, PANEL, TEXT, DIM = range(16)
+
+
+def draw_piece(d, pc, px, py):
+    """16x16 rect-sprite chess piece, identical to the original CircuitPython draw_piece."""
+    white = pc.isupper()
+    o = OUTLINE
+    f = WFILL if white else BFILL
+    u = pc.upper()
+    d.fill_rect(px + 3, py + 11, 10, 3, o)
+    d.fill_rect(px + 4, py + 12, 8, 1, f)
+    if u == 'P':
+        d.fill_rect(px + 5, py + 4, 6, 6, o)
+        d.fill_rect(px + 6, py + 5, 4, 4, f)
+    elif u == 'R':
+        d.fill_rect(px + 4, py + 3, 3, 3, o)
+        d.fill_rect(px + 9, py + 3, 3, 3, o)
+        d.fill_rect(px + 4, py + 5, 8, 5, o)
+        d.fill_rect(px + 5, py + 6, 6, 3, f)
+    elif u == 'N':
+        d.fill_rect(px + 4, py + 3, 4, 8, o)
+        d.fill_rect(px + 8, py + 5, 4, 4, o)
+        d.fill_rect(px + 5, py + 4, 3, 5, f)
+        d.fill_rect(px + 8, py + 6, 2, 2, f)
+    elif u == 'B':
+        d.fill_rect(px + 6, py + 2, 4, 2, o)
+        for i in range(5):
+            d.fill_rect(px + 5 + (i // 2), py + 4 + i, 6 - (i // 2) * 2, 1, o)
+        d.fill_rect(px + 6, py + 9, 4, 2, f)
+    elif u == 'Q':
+        d.fill_rect(px + 3, py + 2, 3, 3, o)
+        d.fill_rect(px + 7, py + 1, 3, 4, o)
+        d.fill_rect(px + 11, py + 2, 3, 3, o)
+        d.fill_rect(px + 3, py + 5, 11, 5, o)
+        d.fill_rect(px + 4, py + 6, 9, 3, f)
+    elif u == 'K':
+        d.fill_rect(px + 7, py + 1, 2, 4, o)
+        d.fill_rect(px + 5, py + 2, 6, 2, o)
+        d.fill_rect(px + 4, py + 5, 8, 5, o)
+        d.fill_rect(px + 5, py + 6, 6, 3, f)
 
 # Adafruit ST7735R init sequence (cmd, nargs|0x80=delay-follows, args..., delay)
 _INIT = (
@@ -72,7 +96,7 @@ class Display:
         self._lut = None
         self._init_hw()
         self.bl.value(1)
-        self.fill(BLACK)
+        self.fill(OUTLINE)
         self.show()
 
     def _cmd(self, c, args=b'', delay=0):
@@ -192,12 +216,12 @@ def show_error(exc, tb_lines=()):
     """Red fatal-error screen (used by main.py)."""
     try:
         d = Display()
-        d.fill(BLACK)
+        d.fill(OUTLINE)
         d.rect(2, 2, W - 4, H - 4, RED)
         d.text('BOOT FAILED', 30, 10, RED, scale=2)
         y = 34
         for ln in (str(exc)[:26] for _ in [0]):
-            d.text(ln, 4, y, WHITE)
+            d.text(ln, 4, y, TEXT)
             y += 9
         for ln in tb_lines:
             d.text(str(ln)[:26], 4, y, DIM)

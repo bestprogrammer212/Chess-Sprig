@@ -11,11 +11,23 @@ def account(token):
     return net.api_json('GET', '/api/account', token=token)
 
 
-def seek(token, color='random', time=3, increment=2, rated=False):
-    """POST /api/board/game/seek -> (status, {'gameId': ...})"""
+def seek(token, color='random', time=10, increment=0, rated=False):
+    """POST /api/board/seek -> (status, body). Success = 200 with EMPTY body;
+    the gameId arrives later via my_game(). time is in MINUTES; board seeks need
+    time*60 + 40*increment >= 480s (min 8+0)."""
     body = 'rated=%s&color=%s&time=%d&increment=%d' % (
         'true' if rated else 'false', color, time, increment)
-    return net.api_json('POST', '/api/board/game/seek', body=body, token=token)
+    return net.api_json('POST', '/api/board/seek', body=body, token=token)
+
+
+def my_game(token):
+    """GET /api/account/playing -> gameId of the current game or None."""
+    st, obj = net.api_json('GET', '/api/account/playing', token=token)
+    if st == 200 and obj:
+        np = obj.get('nowPlaying') or []
+        if np:
+            return np[0].get('gameId')
+    return None
 
 
 def game_stream(token, game_id):

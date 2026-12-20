@@ -111,9 +111,16 @@ class FakeStream:
     def __init__(self, pump):
         self.pump = pump
 
-    def readline(self):
-        return self.pump.readline()
+    def read(self, n=-1):
+        # net.stream_line reads via read(); feed it the next scripted line
+        line = self.pump.readline()
+        return line + b'\n'
 
+    def close(self):
+        pass
+
+
+class FakeRaw:
     def settimeout(self, t):
         pass
 
@@ -175,13 +182,14 @@ def main():
         ('press', 'I'),                   # select e7 (cursor starts on own e-pawn)
         ('press', 'W'), ('press', 'W'),    # cursor up to e5 in flipped view
         ('press', 'I'),                   # confirm -> POST e7e5
+        ('line', b'{"type":"chatLine","username":"opponent","text":"gl"}'),  # harmless filler
         ('line', state('e2e4 e7e5')),
         ('line', state('e2e4 e7e5 g1f3')),
         ('line', state('e2e4 e7e5 g1f3', status='resign', winner='black')),
         ('press', 'J'),                   # leave result screen
     ]
     pump = Pump(steps)
-    lichess.game_stream = lambda token, gid: FakeStream(pump)
+    lichess.game_stream = lambda token, gid: (FakeStream(pump), FakeRaw())
 
     a = mp_app.App()
     # capture rendered text

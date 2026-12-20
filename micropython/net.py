@@ -46,7 +46,8 @@ def resolve(host):
 
 
 def tls_connect(host, timeout=20):
-    """TCP connect first, then wrap with TLS (connect-then-wrap works reliably on rp2)."""
+    """TCP connect first, then wrap with TLS (connect-then-wrap works on rp2).
+    Returns (tls_socket, raw_socket) - settimeout exists only on the raw socket."""
     ip, port = resolve(host)
     s = socket.socket()
     s.settimeout(timeout)
@@ -60,14 +61,61 @@ def tls_connect(host, timeout=20):
         ss = ctx.wrap_socket(s, server_hostname=host)
     except Exception:
         ss = ssl.wrap_socket(s, server_hostname=host, cert_reqs=ssl.CERT_NONE)
-    ss.settimeout(timeout)
-    return ss
+    return ss, s
+
+
+_stream_bufs = {}
+
+
+def _read(ss, n):
+    """Read up to n bytes, draining our own line-buffer first (ss.read alone would
+    miss bytes that _readline already consumed into _stream_bufs)."""
+    key = id(ss)
+    buf = _stream_bufs.get(key, b'')
+    if buf:
+        if len(buf) >= n:
+            _stream_bufs[key] = buf[n:]
+            return buf[:n]
+        out = buf
+        _stream_bufs[key] = b''
+        chunk = ss.read(n - len(out))
+        if chunk:
+            out += chunk
+        return out
+    return ss.read(n)
+
+
+def _readline(ss, timeout=30):
+    """Read one line from a TLS socket via read() (SSLSocket has no readline on rp2)."""
+    key = id(ss)
+    t0 = time.time()
+    while True:
+        buf = _stream_bufs.get(key, b'')
+        nl = buf.find(b'\n')
+        if nl >= 0:
+            line = buf[:nl + 1]
+            _stream_bufs[key] = buf[nl + 1:]
+            return line
+        try:
+            chunk = ss.read(256)
+        except OSError as e:
+            errno = e.args[0] if e.args else None
+            if errno in (11, 110, -110) and time.time() - t0 < timeout:
+                time.sleep(0.05)
+                continue
+            raise
+        if not chunk:
+            _stream_bufs.pop(key, None)
+            return b''
+        _stream_bufs[key] = buf + chunk
+        if time.time() - t0 > timeout:
+            raise OSError('readline timeout')
 
 
 def _read_headers(ss):
     status = 0
     headers = {}
-    line = ss.readline()
+    line = _readline(ss)
     if not line:
         raise OSError('empty response')
     try:
@@ -75,7 +123,7 @@ def _read_headers(ss):
     except Exception:
         pass
     while True:
-        line = ss.readline()
+        line = _readline(ss)
         if not line or line in (b'\r\n', b'\n'):
             break
         try:
@@ -91,7 +139,7 @@ def _read_body(ss, headers):
     if 'chunked' in te:
         out = bytearray()
         while True:
-            line = ss.readline()
+            line = _readline(ss)
             if not line:
                 break
             try:
@@ -99,29 +147,29 @@ def _read_body(ss, headers):
             except Exception:
                 break
             if n == 0:
-                ss.readline()
+                _readline(ss)
                 break
             while n > 0:
-                chunk = ss.read(min(n, 1024))
+                chunk = _read(ss, min(n, 1024))
                 if not chunk:
                     break
                 out += chunk
                 n -= len(chunk)
-            ss.readline()
+            _readline(ss)
         return bytes(out)
     cl = headers.get('content-length')
     if cl:
         n = int(cl)
         out = bytearray()
         while len(out) < n:
-            chunk = ss.read(min(n - len(out), 2048))
+            chunk = _read(ss, min(n - len(out), 2048))
             if not chunk:
                 break
             out += chunk
         return bytes(out)
     out = bytearray()
     while True:
-        chunk = ss.read(2048)
+        chunk = _read(ss, 2048)
         if not chunk:
             break
         out += chunk
@@ -131,7 +179,7 @@ def _read_body(ss, headers):
 def request(method, path, body=None, token=None, accept='application/json',
             ctype='application/x-www-form-urlencoded', timeout=25, host=HOST):
     """One-shot HTTPS request. Returns (status, body_bytes). Closes the socket."""
-    ss = tls_connect(host, timeout)
+    ss, raw = tls_connect(host, timeout)
     try:
         if isinstance(body, str):
             body = body.encode()
@@ -153,6 +201,10 @@ def request(method, path, body=None, token=None, accept='application/json',
             ss.close()
         except Exception:
             pass
+        try:
+            raw.close()
+        except Exception:
+            pass
         gc.collect()
 
 
@@ -167,8 +219,9 @@ def api_json(method, path, body=None, token=None, timeout=25):
 
 
 def open_stream(path, token=None, host=HOST, poll_timeout=0.5):
-    """Open a long-lived NDJSON stream; socket timeout is short so the caller can poll buttons."""
-    ss = tls_connect(host, 30)
+    """Open a long-lived NDJSON stream; raw socket timeout is short so the caller
+    can poll buttons between events. Returns (tls_socket, raw_socket)."""
+    ss, raw = tls_connect(host, 30)
     req = 'GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: chess-sprig-mp/1.0\r\n' % (path, host)
     req += 'Accept: application/x-ndjson\r\n'
     if token:
@@ -177,24 +230,26 @@ def open_stream(path, token=None, host=HOST, poll_timeout=0.5):
     ss.write(req.encode())
     status, headers = _read_headers(ss)
     if status != 200:
-        ss.close()
+        try:
+            ss.close()
+            raw.close()
+        except Exception:
+            pass
         raise OSError('stream status %d' % status)
-    ss.settimeout(poll_timeout)
-    return ss
+    raw.settimeout(poll_timeout)
+    return ss, raw
 
 
 def stream_line(ss):
     """One NDJSON line or None on timeout. Raises OSError on fatal errors."""
     try:
-        line = ss.readline()
+        line = _readline(ss, timeout=0.05)
     except OSError as e:
         errno = e.args[0] if e.args else None
-        if errno in (11, 110, -110):  # EAGAIN / ETIMEDOUT -> just no data yet
+        if errno in (11, 110, -110, 'readline timeout') or str(e) == 'readline timeout':
             return None
         raise
     if not line:
         raise OSError('stream closed')
     line = line.strip()
-    if not line:
-        return None
-    return line
+    return line if line else None

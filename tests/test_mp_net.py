@@ -110,10 +110,10 @@ class MpNetTests(unittest.TestCase):
     def test_request_post_body(self):
         resp = b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}'
         net, holder = load_net(lambda: FakeSock(resp))
-        status, _ = net.request('POST', '/api/board/game/seek', body='color=white&time=3&increment=2', token='T')
+        status, _ = net.request('POST', '/api/board/seek', body='color=white&time=3&increment=2', token='T')
         self.assertEqual(status, 200)
         req = bytes(holder['sock'].written).decode()
-        self.assertIn('POST /api/board/game/seek HTTP/1.1', req)
+        self.assertIn('POST /api/board/seek HTTP/1.1', req)
         self.assertIn('Content-Length: 30', req)
         self.assertTrue(req.endswith('color=white&time=3&increment=2'))
 
@@ -127,7 +127,7 @@ class MpNetTests(unittest.TestCase):
 
     def test_stream_line_timeout_and_close(self):
         class TimeoutSock(FakeSock):
-            def readline(self):
+            def read(self, n=-1):
                 raise OSError(110)
 
         net, _ = load_net(lambda: TimeoutSock())
@@ -138,7 +138,7 @@ class MpNetTests(unittest.TestCase):
     def test_api_json(self):
         resp = b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"gameId":"x1"}'
         net, _ = load_net(lambda: FakeSock(resp))
-        status, obj = net.api_json('POST', '/api/board/game/seek', body='', token='T')
+        status, obj = net.api_json('POST', '/api/board/seek', body='', token='T')
         self.assertEqual(status, 200)
         self.assertEqual(obj, {'gameId': 'x1'})
 

@@ -32,11 +32,12 @@ END_STATUS = {'mate': 'MATE', 'resign': 'RESIGN', 'draw': 'DRAW', 'stalemate': '
               'timeout': 'TIMEOUT', 'outoftime': 'TIMEOUT', 'aborted': 'ABORTED',
               'noStart': 'NO START', 'cheat': 'CHEAT', 'variantEnd': 'END'}
 
-MENU = [('Blitz 3+2', 3, 2, 'random'),
-        ('Bullet 1+0', 1, 0, 'random'),
-        ('Rapid 10+0', 10, 0, 'random'),
-        ('Blitz 3+2 White', 3, 2, 'white'),
-        ('Blitz 3+2 Black', 3, 2, 'black'),
+# NOTE: lichess board seeks only allow time*60 + 40*inc >= 480s (min 8+0) -> rapid/classical only
+MENU = [('Rapid 10+0', 10, 0, 'random'),
+        ('Rapid 15+10', 15, 10, 'random'),
+        ('Classical 30+0', 30, 0, 'random'),
+        ('10+0 as White', 10, 0, 'white'),
+        ('10+0 as Black', 10, 0, 'black'),
         ('Reboot', None, None, None)]
 
 
@@ -54,9 +55,9 @@ class App:
     # ---------- generic screens ----------
     def splash(self):
         d = self.disp
-        d.fill(D.BLACK)
-        d.text('CHESS-SPRIG', 22, 30, D.ORANGE, scale=2)
-        d.text('MicroPython', 34, 52, D.WHITE, scale=1)
+        d.fill(D.OUTLINE)
+        d.text('CHESS-SPRIG', 22, 30, D.ACCENT, scale=2)
+        d.text('MicroPython', 34, 52, D.TEXT, scale=1)
         d.text('heap %dK' % (gc.mem_free() // 1024), 40, 70, D.DIM)
         d.text('lichess.org', 46, 84, D.DIM)
         d.show()
@@ -65,11 +66,11 @@ class App:
     def status(self, title, lines, wait=2.0, footer=''):
         d = self.disp
         d.fill(D.PANEL)
-        d.rect(2, 2, D.W - 4, D.H - 4, D.BORDER)
-        d.text(title[:20], 6, 8, D.ORANGE, scale=2)
+        d.rect(2, 2, D.W - 4, D.H - 4, D.DIM)
+        d.text(title[:20], 6, 8, D.ACCENT, scale=2)
         y = 30
         for ln in lines[:9]:
-            d.text(str(ln)[:24], 6, y, D.WHITE)
+            d.text(str(ln)[:24], 6, y, D.TEXT)
             y += 10
         if footer:
             d.text(footer[:26], 6, D.H - 10, D.DIM)
@@ -87,14 +88,14 @@ class App:
         sel = 0
         while True:
             d = self.disp
-            d.fill(D.BLACK)
-            d.text(title[:26], 4, 4, D.ORANGE, scale=1)
-            d.fill_rect(0, 16, D.W, 1, D.BORDER)
+            d.fill(D.OUTLINE)
+            d.text(title[:26], 4, 4, D.ACCENT, scale=1)
+            d.fill_rect(0, 16, D.W, 1, D.DIM)
             y = 22
             for i, it in enumerate(items):
                 if i == sel:
-                    d.fill_rect(0, y - 1, D.W, 9, D.BLUE)
-                    d.text('>' + str(it)[:24], 4, y, D.WHITE)
+                    d.fill_rect(0, y - 1, D.W, 9, D.ACCENT)
+                    d.text('>' + str(it)[:24], 4, y, D.TEXT)
                 else:
                     d.text(' ' + str(it)[:24], 4, y, D.DIM)
                 y += 10
@@ -155,15 +156,31 @@ class App:
         except Exception as e:
             print('seek error', e)
             st, body = None, None
-        if st != 200 or not body or 'gameId' not in (body or {}):
-            self.status('SEEK FAILED', ['HTTP %s' % st, str(body)[:22]], wait=3)
-            return
-        self.game(body['gameId'])
+        gid = None
+        if st != 200:
+            gid = lichess.my_game(TOKEN)  # maybe a game is already running
+            if not gid:
+                self.status('SEEK FAILED', ['HTTP %s' % st, str(body)[:22]], wait=3)
+                return
+        else:
+            t0 = monotonic()
+            while monotonic() - t0 < 240:
+                gid = lichess.my_game(TOKEN)
+                if gid:
+                    break
+                self.status('WAITING', ['%d+%d %s' % (tc, inc, color), 'opponent...', '%ds' % int(monotonic() - t0)], wait=1.0)
+                if 'J' in self.btn.pressed():
+                    return
+            if not gid:
+                self.status('NO MATCH', ['timeout 240s', 'J: menu'], wait=0)
+                return
+        self.game(gid)
 
     def game(self, gid):
         d = self.disp
         btn = self.btn
         ss = None
+        raw = None
         game = None
         mycolor = None
         names = {'w': '?', 'b': '?'}
@@ -174,14 +191,16 @@ class App:
         cursor = (4, 6)   # file, screen-row (start on e2 for white)
         selected = None
         flip = False
-        promo = None      # list index while promotion dialog open
+        promo = None      # [idx, frm, to] while promotion dialog open
         dirty = True
         last_second = -1
+        blink = True
+        blink_t = 0.0
         while True:
             # (re)open stream
             if ss is None:
                 try:
-                    ss = lichess.game_stream(TOKEN, gid)
+                    ss, raw = lichess.game_stream(TOKEN, gid)
                 except Exception as e:
                     print('stream err', e)
                     self.status('STREAM ERR', [str(e)[:22]], wait=1.5)
@@ -194,9 +213,11 @@ class App:
                 print('stream lost', e)
                 try:
                     ss.close()
+                    raw.close()
                 except Exception:
                     pass
                 ss = None
+                raw = None
                 gc.collect()
                 time.sleep(0.5)
                 continue
@@ -205,7 +226,7 @@ class App:
                     ev = json.loads(line.decode())
                 except Exception:
                     ev = None
-                if ev:
+                if isinstance(ev, dict):
                     t = ev.get('type')
                     if t == 'gameFull':
                         game = chess.ChessGame(ev.get('initialFen') or 'startpos')
@@ -316,9 +337,11 @@ class App:
                 if ss:
                     try:
                         ss.close()
+                        raw.close()
                     except Exception:
                         pass
                     ss = None
+                    raw = None
                 if winner:
                     res = 'YOU WIN' if winner == mycolor else 'YOU LOSE'
                 else:
@@ -329,93 +352,104 @@ class App:
             # ---- render ----
             now = monotonic()
             sec = int(now)
+            if now - blink_t > 0.45:
+                blink = not blink
+                blink_t = now
+                dirty = True
             if game is not None and (dirty or sec != last_second):
                 last_second = sec
                 wt = wtime - (now - ts) * 1000 if game.active == 'w' else wtime
                 bt = btime - (now - ts) * 1000 if game.active == 'b' else btime
-                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo)
+                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink)
                 dirty = False
             time.sleep(0.03)
 
     def flash(self, msg):
         d = self.disp
         d.fill_rect(20, D.H - 18, 120, 12, D.RED)
-        d.text(msg[:20], 24, D.H - 16, D.WHITE)
+        d.text(msg[:20], 24, D.H - 16, D.TEXT)
         d.show()
         time.sleep(0.8)
 
-    # ---------- board rendering ----------
-    def draw_game(self, game, mycolor, cursor, selected, wtime, btime, status, names, flip, promo):
+    # ---------- board rendering (same design as the original CircuitPython build) ----------
+    def draw_game(self, game, mycolor, cursor, selected, wtime, btime, status, names, flip, promo, blink):
         d = self.disp
-        d.fill(D.BLACK)
+        d.fill(D.PANEL)
         flipped = flip or mycolor == 'b'
         board = game.board
         last = game.moves[-1] if game.moves else ''
         lf = chess.name_sq(last[0:2]) if len(last) >= 4 else -1
         lt = chess.name_sq(last[2:4]) if len(last) >= 4 else -1
-        for r in range(8):
-            for c in range(8):
-                file = 7 - c if flipped else c
-                rank = 7 - r if flipped else r
+        # legal-target dots for the selected piece
+        dots = {}
+        if selected is not None:
+            fsq = selected[1]
+            for m in game.legal():
+                if m[0] == fsq:
+                    dots[m[1]] = board[m[1]] != '' or m[3] == 2
+        chk = game.check_sq()
+        for ty in range(8):
+            for tx in range(8):
+                file = 7 - tx if flipped else tx
+                rank = 7 - ty if flipped else ty
                 s = rank * 8 + file
-                x, y = c * SQ, r * SQ
-                base = D.LIGHT if (file + rank) % 2 == 0 else D.DARK
+                x, y = tx * SQ, ty * SQ
+                light = (file + rank) % 2 == 0
+                c = D.LIGHT if light else D.DARK
                 if s == lf or s == lt:
-                    base = D.HL
-                d.fill_rect(x, y, SQ, SQ, base)
-                if (c, r) == cursor:
-                    d.rect(x, y, SQ, SQ, D.SEL)
-                if selected is not None and (c, r) == (selected[0][0], selected[0][1]):
-                    d.rect(x + 1, y + 1, SQ - 2, SQ - 2, D.HL)
-                    d.rect(x + 2, y + 2, SQ - 4, SQ - 4, D.HL)
+                    c = D.LIGHT_HL if light else D.DARK_HL
+                if s == chk:
+                    c = D.CHK
+                d.fill_rect(x, y, SQ, SQ, c)
+                if s in dots:
+                    dotc = D.DARK if light else D.LIGHT
+                    cx, cy = x + 8, y + 8
+                    if dots[s]:
+                        for dy in range(-5, 6):
+                            for dx in range(-5, 6):
+                                q = dx * dx + dy * dy
+                                if 16 <= q <= 25:
+                                    d.pixel(cx + dx, cy + dy, dotc)
+                    else:
+                        for dy in range(-3, 4):
+                            for dx in range(-3, 4):
+                                if dx * dx + dy * dy <= 9:
+                                    d.pixel(cx + dx, cy + dy, dotc)
                 pc = board[s]
                 if pc:
-                    self.draw_piece(x, y, pc, base)
-        chk = game.check_sq()
-        if chk >= 0:
-            f, r = chk & 7, chk >> 3
-            c = f if not flipped else 7 - f
-            rr = r if not flipped else 7 - r
-            d.rect(c * SQ + 1, rr * SQ + 1, SQ - 2, SQ - 2, D.RED)
-        # side panel
-        d.fill_rect(PANEL_X, 0, D.W - PANEL_X, D.H, D.PANEL)
-        d.fill_rect(PANEL_X - 1, 0, 1, D.H, D.BORDER)
-        px = PANEL_X + 2
+                    display.draw_piece(d, pc, x, y)
+                if (tx, ty) == cursor and blink:
+                    for j in range(16):
+                        d.pixel(x + j, y, D.TEXT)
+                        d.pixel(x + j, y + 15, D.TEXT)
+                        d.pixel(x, y + j, D.TEXT)
+                        d.pixel(x + 15, y + j, D.TEXT)
+        # side panel (x=128..159), same fields as the original
+        d.fill_rect(128, 0, 32, D.H, D.PANEL)
         top = names['b' if mycolor == 'w' else 'w'][:5]
         bot = names[mycolor][:5] if mycolor else '?'
-        d.text(top, px, 2, D.DIM)
-        d.text(fmt_clock(btime if mycolor == 'w' else wtime), px, 12, D.WHITE)
-        d.text('---', px, 26, D.BORDER)
-        st_txt = 'MY MOVE' if (game.active == mycolor and status == 'started') else \
-                 ('OPP' if status == 'started' else END_STATUS.get(status, status or '')[:5])
-        d.text(st_txt[:5], px, 38, D.ORANGE if st_txt == 'MY MOVE' else D.DIM)
-        d.text('mv %d' % len(game.moves), px, 50, D.DIM)
-        if len(game.moves):
-            d.text(game.moves[-1][:5], px, 60, D.WHITE)
-        d.text(bot, px, 76, D.DIM)
-        d.text(fmt_clock(wtime if mycolor == 'w' else btime), px, 86, D.WHITE)
-        d.text('K resign', px, 104, D.DIM)
-        d.text('J menu', px, 114, D.DIM)
+        topclk = fmt_clock(btime if mycolor == 'w' else wtime)
+        botclk = fmt_clock(wtime if mycolor == 'w' else btime)
+        st_txt = 'MY MOVE' if (game.active == mycolor and status == 'started') else                  ('OPP' if status == 'started' else END_STATUS.get(status, status or '')[:5])
+        d.text(top, 128, 2, D.TEXT)
+        d.text(topclk, 128, 12, D.TEXT)
+        d.text('mv %d' % len(game.moves), 128, 50, D.DIM)
+        d.text(game.moves[-1][:5] if game.moves else '', 128, 62, D.ACCENT)
+        d.text(st_txt[:5], 128, 74, D.DIM if st_txt != 'MY MOVE' else D.LIGHT_HL)
+        d.text(botclk, 128, 84, D.TEXT)
+        d.text(bot, 128, 96, D.TEXT)
+        d.text('K res', 128, 110, D.DIM)
         if promo is not None:
-            bx, by, bw, bh = 40, 44, 80, 32
-            d.fill_rect(bx, by, bw, bh, D.PANEL)
-            d.rect(bx, by, bw, bh, D.ORANGE)
-            d.text('PROMO?', bx + 18, by + 4, D.WHITE)
-            for i, p in enumerate('QRBN'):
-                cc = D.SEL if i == promo[0] else D.DIM
-                d.text(p, bx + 12 + i * 16, by + 16, cc, scale=1)
+            for ty2 in range(2, 6):
+                for tx2 in range(1, 7):
+                    d.fill_rect(tx2 * SQ, ty2 * SQ, SQ, SQ, D.PANEL)
+            for e, pc in enumerate('QRBN'):
+                display.draw_piece(d, pc if mycolor == 'w' else pc.lower(), (1 + e) * SQ + 8, 2 * SQ + 8)
+                if e == promo[0]:
+                    bx, by = (1 + e) * SQ, 2 * SQ
+                    d.rect(bx, by, SQ, SQ, D.LIGHT_HL)
+            d.text('Promote', 40, 100, D.TEXT)
         d.show()
-
-    def draw_piece(self, x, y, pc, base):
-        d = self.disp
-        white = pc.isupper()
-        contrast = D.BLACK if base in (D.LIGHT, D.HL) else D.WHITE
-        ch = pc.upper()
-        if white:
-            d.fill_rect(x, y, SQ, SQ, contrast)
-            d.text(ch, x + 3, y + 1, base if base != D.HL else D.DARK, scale=2)
-        else:
-            d.text(ch, x + 3, y + 1, contrast, scale=2)
 
 
 def main():
