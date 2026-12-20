@@ -1,7 +1,17 @@
 # display.py - ST7735R 160x128 SPI display driver for MicroPython (Hack Club Sprig / Pico W).
-# 4bpp framebuffer (10 KB) + 5x7 font, flushed as RGB565 in row chunks.
+#
+# Performance (ideas from ramblinggeek.dev/raspberry-pi-pico-custom-u2f: overclock + 2nd core):
+#  * RP2040 is overclocked to 250 MHz in main.py (machine.freq) -> ~2x faster Python.
+#  * All drawing goes through framebuf.FrameBuffer (GS4_HMSB == our 4bpp layout), i.e. C code:
+#    fill/fill_rect/rect/pixel are memset/memcpy speed, not per-pixel Python loops.
+#  * 4bpp -> RGB565 conversion is a @micropython.viper loop (native code).
+#  * The whole flush (window + expand + SPI write) runs on CORE 1 via _thread; show() copies the
+#    frame into the front buffer (one 10 KB memcpy) and returns immediately, so the main loop
+#    (buttons/network/game logic) is never blocked by the display.
+#    (If _thread is unavailable it falls back to a synchronous flush.)
 import machine
 import time
+from array import array
 from font5x7 import FONT
 
 try:
@@ -11,10 +21,17 @@ except AttributeError:  # CPython (PC tests)
         time.sleep(ms / 1000)
 
 W, H = 160, 128
+NBUF = (W * H) // 2          # 4bpp framebuffer bytes (10240)
+CHUNK_ROWS = 8               # flush in 8-row chunks so the RGB565 staging buffer stays small
+OUT_LEN = CHUNK_ROWS * W * 2  # 2560 bytes (heap is tight: TLS needs ~49 KB)
 
 # Sprig pins
 PIN_SCK, PIN_MOSI, PIN_MISO = 18, 19, 16
 PIN_CS, PIN_DC, PIN_RST, PIN_BL = 20, 22, 26, 17
+
+# 40 MHz is verified on this panel. ST7735R clones usually also run at 62.5 MHz
+# (raise SPI_BAUD if the picture stays clean - the flush is async, so it is safe to try).
+SPI_BAUD = 40_000_000
 
 # Panel is used in landscape 160x128. MADCTL candidates (bit 0x08 clear = "BGR" per Adafruit ST7735R):
 #   0x60 = MX|MV   0xA0 = MY|MV   (one of these matches CircuitPython rotation=270 on the Sprig;
@@ -27,6 +44,33 @@ COLSTART, ROWSTART = 0, 0
 PAL = (0x0000, 0xFFDF, 0xB596, 0x2105, 0x07E0, 0x0000, 0xEF7A, 0x74AA,
        0xF7AD, 0xBE48, 0xDA49, 0x85A9, 0xE28A, 0x2124, 0xFFFF, 0x9CD3)
 OUTLINE, WFILL, WSHADE, BFILL, GREEN, _O5, LIGHT, DARK, LIGHT_HL, DARK_HL, CHK, ACCENT, RED, PANEL, TEXT, DIM = range(16)
+
+# ---- viper expander: one 4bpp byte -> two big-endian RGB565 pixels (4 bytes) ----
+try:
+    import micropython
+
+    @micropython.viper
+    def _expand(src: ptr8, dst: ptr8, lut: ptr16, n: int):
+        for i in range(n):
+            b = src[i]
+            j = i << 2
+            v = lut[b >> 4]
+            dst[j] = v >> 8
+            dst[j + 1] = v & 255
+            v = lut[b & 15]
+            dst[j + 2] = v >> 8
+            dst[j + 3] = v & 255
+except Exception:  # CPython (PC tests) - pure Python fallback
+    def _expand(src, dst, lut, n):
+        for i in range(n):
+            b = src[i]
+            j = i << 2
+            v = lut[b >> 4]
+            dst[j] = v >> 8
+            dst[j + 1] = v & 255
+            v = lut[b & 15]
+            dst[j + 2] = v >> 8
+            dst[j + 3] = v & 255
 
 
 def draw_piece(d, pc, px, py):
@@ -85,19 +129,86 @@ _INIT = (
 
 class Display:
     def __init__(self):
-        self.spi = machine.SPI(0, baudrate=40_000_000, polarity=0, phase=0,
+        self.spi = machine.SPI(0, baudrate=SPI_BAUD, polarity=0, phase=0,
                                sck=machine.Pin(PIN_SCK), mosi=machine.Pin(PIN_MOSI),
                                miso=machine.Pin(PIN_MISO))
         self.cs = machine.Pin(PIN_CS, machine.Pin.OUT, value=1)
         self.dc = machine.Pin(PIN_DC, machine.Pin.OUT, value=0)
         self.rst = machine.Pin(PIN_RST, machine.Pin.OUT, value=1)
         self.bl = machine.Pin(PIN_BL, machine.Pin.OUT, value=0)
-        self.buf = bytearray(W * H // 2)
-        self._lut = None
+        self.buf = bytearray(NBUF)          # draw buffer (framebuf is bound to this one)
+        self.fbuf = bytearray(NBUF)         # front buffer: core 1 flushes this
+        self.out = bytearray(OUT_LEN)       # small RGB565 staging, reused per 8-row chunk
+        self.lut16 = array('H', PAL)
+        self._thr = False                   # render thread running?
+        self._pending = 0                   # core1: a frame is waiting
+        self._busy = 0                      # core1: currently flushing
+        # framebuf in our exact 4bpp layout (high nibble = even x) -> all drawing in C
+        try:
+            import framebuf
+            self.fb = framebuf.FrameBuffer(self.buf, W, H, framebuf.GS4_HMSB)
+        except Exception:
+            self.fb = None                  # CPython tests: python fallbacks below
         self._init_hw()
         self.bl.value(1)
         self.fill(OUTLINE)
+        self._start_render_thread()
         self.show()
+
+    # ---- core-1 render thread ----
+    # Simple flag handshake (no locks -> no release-unlocked races):
+    #   show(): wait until core1 is idle, copy frame to front buffer, mark pending.
+    #   core1:  wait for pending, flush the front buffer, mark idle.
+    # Main only draws into self.buf, core1 only reads self.fbuf, and the copy happens
+    # only while core1 is idle -> no tearing.
+    def _start_render_thread(self):
+        try:
+            import _thread
+            try:
+                _thread.stack_size(4 * 1024)
+            except Exception:
+                pass
+            _thread.start_new_thread(self._render_loop, ())
+            self._thr = True
+            print('display: render thread on core 1')
+        except Exception as e:
+            print('display: render thread off (%s)' % e)
+            self._thr = False
+
+    def _render_loop(self):
+        while True:
+            while not self._pending:
+                _sleep_ms(1)
+            self._pending = 0
+            try:
+                self._flush(self.fbuf)
+            except Exception as e:
+                print('flush err', e)
+            self._busy = 0
+
+    def show(self):
+        """Hand the drawn frame to core 1. Returns immediately; blocks at most one
+        flush (~17 ms) if core 1 is still busy with the previous frame."""
+        if not self._thr:
+            self._flush(self.buf)
+            return
+        while self._busy:                   # wait until core1 finished the previous frame
+            _sleep_ms(1)
+        self.fbuf[:] = self.buf             # one 10 KB C memcpy
+        self._busy = 1
+        self._pending = 1
+
+    def _flush(self, buf):
+        self._set_window(0, 0, W - 1, H - 1)
+        self.dc.value(1)
+        self.cs.value(0)
+        rowbytes = W >> 1                       # 4bpp bytes per row (80)
+        for y0 in range(0, H, CHUNK_ROWS):
+            n = min(CHUNK_ROWS, H - y0) * rowbytes
+            base = (y0 * W) >> 1
+            _expand(buf[base:base + n], self.out, self.lut16, n)
+            self.spi.write(self.out[:n * 4])
+        self.cs.value(1)
 
     def _cmd(self, c, args=b'', delay=0):
         self.dc.value(0)
@@ -142,8 +253,11 @@ class Display:
                                (y1 + ROWSTART) >> 8, (y1 + ROWSTART) & 255)))
         self._cmd(0x2C)
 
-    # ---- 4bpp framebuffer primitives ----
+    # ---- 4bpp framebuffer primitives (framebuf = C speed when available) ----
     def pixel(self, x, y, c):
+        if self.fb is not None:
+            self.fb.pixel(x, y, c & 15)
+            return
         if 0 <= x < W and 0 <= y < H:
             i = (y * W + x) >> 1
             if x & 1:
@@ -152,20 +266,63 @@ class Display:
                 self.buf[i] = (self.buf[i] & 0x0F) | ((c & 15) << 4)
 
     def getpixel(self, x, y):
+        if self.fb is not None:
+            return self.fb.pixel(x, y)
         i = (y * W + x) >> 1
         return (self.buf[i] >> 4) if not (x & 1) else (self.buf[i] & 15)
 
     def fill(self, c):
-        b = (c << 4) | c
-        for i in range(len(self.buf)):
-            self.buf[i] = b
+        if self.fb is not None:
+            self.fb.fill(c & 15)
+            return
+        self.buf[:] = bytes((((c & 15) << 4) | (c & 15),)) * NBUF
 
     def fill_rect(self, x, y, w, h, c):
-        for yy in range(y, y + h):
-            for xx in range(x, x + w):
-                self.pixel(xx, yy, c)
+        if self.fb is not None:
+            self.fb.fill_rect(x, y, w, h, c & 15)   # C, clips itself
+            return
+        # python fallback (CPython tests)
+        if x < 0:
+            w += x
+            x = 0
+        if y < 0:
+            h += y
+            y = 0
+        if x + w > W:
+            w = W - x
+        if y + h > H:
+            h = H - y
+        if w <= 0 or h <= 0:
+            return
+        c &= 15
+        hi = c << 4
+        full = hi | c
+        pat = bytes((full,)) * (w // 2 + 1)
+        buf = self.buf
+        if not (x & 1):
+            n = w >> 1
+            for yy in range(y, y + h):
+                base = (yy * W + x) >> 1
+                if n:
+                    buf[base:base + n] = pat[:n]
+                if w & 1:
+                    i = base + n
+                    buf[i] = (hi | (buf[i] & 0x0F))
+        else:
+            r = w - 1
+            n = r >> 1
+            for yy in range(y, y + h):
+                i = (yy * W + x) >> 1
+                buf[i] = (buf[i] & 0xF0) | c
+                if n:
+                    buf[i + 1:i + 1 + n] = pat[:n]
+                if r & 1:
+                    buf[i + 1 + n] = (hi | (buf[i + 1 + n] & 0x0F))
 
     def rect(self, x, y, w, h, c):
+        if self.fb is not None:
+            self.fb.rect(x, y, w, h, c & 15)
+            return
         self.fill_rect(x, y, w, 1, c)
         self.fill_rect(x, y + h - 1, w, 1, c)
         self.fill_rect(x, y, 1, h, c)
@@ -189,25 +346,6 @@ class Display:
 
     def text_width(self, s, scale=1, spacing=6):
         return len(str(s)) * spacing * scale
-
-    # ---- flush to panel (LUT via join: much faster than per-byte indexing) ----
-    def show(self):
-        lut = self._lut
-        if lut is None:
-            lut = self._lut = [bytes((PAL[b >> 4] >> 8, PAL[b >> 4] & 255,
-                                      PAL[b & 15] >> 8, PAL[b & 15] & 255)) for b in range(256)]
-        self._set_window(0, 0, W - 1, H - 1)
-        self.dc.value(1)
-        self.cs.value(0)
-        # 8-row chunks (~2.5 KB transient each) - a single 40 KB alloc can fail on a fragmented heap
-        buf = self.buf
-        for y0 in range(0, H, 8):
-            chunk = bytearray()
-            for y in range(y0, y0 + 8):
-                base = (y * W) >> 1
-                chunk += b''.join([lut[b] for b in buf[base:base + (W >> 1)]])
-            self.spi.write(chunk)
-        self.cs.value(1)
 
 
 def show_error(exc, tb_lines=()):

@@ -81,7 +81,7 @@ class App:
         else:
             self.btn.clear()
             while not self.btn.pressed():
-                time.sleep(0.05)
+                time.sleep(0.03)
 
     def menu(self, title, items, footer='W/S choose  I ok'):
         sel = 0
@@ -109,7 +109,7 @@ class App:
                 return sel
             elif 'J' in pr:
                 return None
-            time.sleep(0.03)
+            time.sleep(0.02)
 
     # ---------- boot ----------
     def boot(self):
@@ -415,7 +415,7 @@ class App:
                 bt = btime - (now - ts) * 1000 if game.active == 'b' else btime
                 self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink)
                 dirty = False
-            time.sleep(0.03)
+            time.sleep(0.02)
 
     def flash(self, msg):
         d = self.disp
@@ -601,7 +601,7 @@ class App:
             if dirty:
                 self._render_board(game, game.active, cursor, selected, promo, flip, blink, names)
                 dirty = False
-            time.sleep(0.03)
+            time.sleep(0.02)
 
     # ---------- training (puzzles) ----------
     def puzzle(self):
@@ -658,7 +658,7 @@ class App:
                 if dirty:
                     self._render_board(game, game.active, cursor, selected, promo, flip, blink, names)
                     dirty = False
-                time.sleep(0.03)
+                time.sleep(0.02)
             self.status('SOLVED', ['rating %s' % p.get('rating'), 'I: next  J: menu'], wait=0)
             self.btn.clear()
             while True:
@@ -667,7 +667,7 @@ class App:
                     break
                 if 'J' in pr:
                     return
-                time.sleep(0.05)
+                time.sleep(0.03)
 
     # ---------- TV (poll /api/tv/{channel} PGN snapshots; board stream is our-games-only) ----------
     def tv(self):
@@ -722,7 +722,7 @@ class App:
             if game is not None and dirty:
                 self._render_board(game, 'w', (4, 6), None, None, flip, blink, names, status='TV')
                 dirty = False
-            time.sleep(0.05)
+            time.sleep(0.03)
 
     # ---------- my games + replay ----------
     def my_games(self):
@@ -792,7 +792,7 @@ class App:
                 self._render_board(game, 'w', (4, 6), None, None, flip, blink, names,
                                    status='%s %d/%d' % (headers.get('Result', '*'), idx, len(san)))
                 dirty = False
-            time.sleep(0.03)
+            time.sleep(0.02)
 
     # ---------- profile ----------
     def profile(self):

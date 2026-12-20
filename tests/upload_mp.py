@@ -113,14 +113,31 @@ def main():
         print('  wrote %-14s %5d bytes' % (name, len(content)), flush=True)
 
     def dev_hash(f):
-        ser.write(("\r\nimport uhashlib,ubinascii;print('HASH',%r,ubinascii.hexlify(uhashlib.sha256(open(%r,'rb').read()).digest()).decode()[:32])\r\n" % (f, f)).encode())
-        time.sleep(1.5)
-        try:
-            out = ser.read(ser.in_waiting or 1).decode(errors='replace')
-        except Exception:
-            return None
-        m = re.search(r'HASH ' + re.escape(f) + r' ([0-9a-f]+)', out)
-        return m.group(1) if m else None
+        # stream the file in small chunks: a single big read() can MemoryError on a
+        # fragmented heap while the app is running
+        ser.write(("\r\nimport uhashlib,ubinascii\r\n"
+                   "h=uhashlib.sha256();_f=open(%r,'rb')\r\n"
+                   "b=_f.read(512)\r\n"
+                   "while b:\r\n"
+                   " h.update(b);b=_f.read(512)\r\n"
+                   "_f.close()\r\n"
+                   "print('HASH',%r,ubinascii.hexlify(h.digest()).decode()[:32])\r\n"
+                   "\r\n" % (f, f)).encode())  # trailing blank line closes the while block
+        buf = b''
+        t0 = time.time()
+        while time.time() - t0 < 15:
+            try:
+                b = ser.read(ser.in_waiting or 1)
+            except Exception:
+                time.sleep(0.2)
+                continue
+            if b:
+                buf += b
+                m = re.search(rb'HASH ' + re.escape(f.encode()) + rb' ([0-9a-f]+)', buf)
+                if m:
+                    return m.group(1).decode()
+            time.sleep(0.05)
+        return None
 
     print('uploading', len(FILES), 'files ...', flush=True)
     for f in FILES:

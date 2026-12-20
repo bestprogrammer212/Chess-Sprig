@@ -477,3 +477,17 @@ def perft(st, d):
     for mv in legal_moves(st):
         n += perft(apply_move(st, mv), d - 1)
     return n
+
+
+# ---- perf: compile the move-gen hot path to native code on MicroPython ----
+# (guarded: on CPython the tests keep the plain Python versions; if a function
+#  uses something the native emitter does not support, it stays Python)
+try:
+    import micropython as _mp
+    attacked = _mp.native(attacked)
+    pseudo_moves = _mp.native(pseudo_moves)
+    apply_move = _mp.native(apply_move)
+    legal_moves = _mp.native(legal_moves)
+    in_check = _mp.native(in_check)
+except Exception:
+    pass

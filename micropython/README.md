@@ -107,3 +107,23 @@ anderen Landscape-Wert stellen (`0x60` <-> `0xA0`).
 - TLS ohne CA-Prüfung (`CERT_NONE`) spart ~2 KB CA-Speicher und RAM — ok im Heimnetz.
 - DNS-Cache `/dnscache` umgeht den flaky Router-DNS.
 - `gc.collect()` nach jedem Request; Stream wird bei Verlust automatisch neu geöffnet.
+
+## Performance (RP2040-Tuning, siehe ramblinggeek.dev/raspberry-pi-pico-custom-u2f)
+
+- **Overclock 125 → 250 MHz** in `main.py` (`machine.freq(250_000_000)`) — bei 1,1 V
+  stabil, USB/WLAN laufen weiter. ~2x schnellere Python-Ausführung.
+- **Zweiter Core (`_thread`) rendert das Display**: `display.py` flusht das Bild auf
+  Core 1 (Ping-Pong-Puffer + Flag-Handshake); `show()` kehrt sofort zurück und blockiert
+  nie die Eingabe. Fallback ohne Thread: synchroner Flush.
+- **Zeichnen in C**: alle Primitiven laufen über `framebuf.FrameBuffer` (GS4_HMSB =
+  exakt das 4bpp-Layout), statt per-Pixel-Python.
+- **4bpp → RGB565 per `@micropython.viper`** (native Code), in 8-Zeilen-Chunks — der
+  2,5-KB-Staging-Puffer hält den Heap klein (TLS braucht ~49 KB).
+- **Tasten per Hard-IRQ** (`buttons.py`): Flanken landen in einer Event-Liste, die
+  `pressed()` leert — Tasten reagieren auch dann sofort, wenn Core 0 beschäftigt ist.
+- **Zuggenerierung nativ**: `chess.py` kompiliert `attacked/pseudo_moves/apply_move/
+  legal_moves/in_check` per `micropython.native` (auf CPython Tests bleiben es normale
+  Python-Funktionen).
+- SPI-Display läuft mit 40 MHz (auf diesem Panel verifiziert). Wer testen will:
+  `SPI_BAUD` in `display.py` auf `62_500_000` stellen — der Flush ist asynchron, ein
+  Versuch ist also risikofrei (bei Bildfehlern zurück auf 40 MHz).

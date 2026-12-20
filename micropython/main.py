@@ -2,6 +2,15 @@
 import gc
 import time
 
+# Perf (ramblinggeek.dev U2F article): RP2040 overclock 125 -> 250 MHz.
+# Stable at the default 1.1 V core; USB serial and CYW43 WiFi still work at 250 MHz.
+import machine
+try:
+    machine.freq(250_000_000)
+    print('sys freq:', machine.freq())
+except Exception as e:
+    print('overclock failed:', e)
+
 gc.collect()
 print('boot: free heap', gc.mem_free())
 
