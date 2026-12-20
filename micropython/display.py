@@ -24,9 +24,9 @@ COLSTART, ROWSTART = 0, 0
 
 # palette indices -> RGB565 (same 16 colors as the original CircuitPython build,
 # converted from its RGB888 PALETTE_HEX so the design looks identical)
-PAL = (0x0000, 0xFFDF, 0xB596, 0x2105, 0x5ACC, 0x0000, 0xEF7A, 0x74AA,
+PAL = (0x0000, 0xFFDF, 0xB596, 0x2105, 0x07E0, 0x0000, 0xEF7A, 0x74AA,
        0xF7AD, 0xBE48, 0xDA49, 0x85A9, 0xE28A, 0x2124, 0xFFFF, 0x9CD3)
-OUTLINE, WFILL, WSHADE, BFILL, BSHADE, _O5, LIGHT, DARK, LIGHT_HL, DARK_HL, CHK, ACCENT, RED, PANEL, TEXT, DIM = range(16)
+OUTLINE, WFILL, WSHADE, BFILL, GREEN, _O5, LIGHT, DARK, LIGHT_HL, DARK_HL, CHK, ACCENT, RED, PANEL, TEXT, DIM = range(16)
 
 
 def draw_piece(d, pc, px, py):
@@ -171,7 +171,7 @@ class Display:
         self.fill_rect(x, y, 1, h, c)
         self.fill_rect(x + w - 1, y, 1, h, c)
 
-    def text(self, s, x, y, c, scale=1):
+    def text(self, s, x, y, c, scale=1, spacing=6):
         for ch in str(s):
             o = ord(ch)
             if o < 32 or o > 126:
@@ -185,12 +185,12 @@ class Display:
                             self.pixel(x + col, y + row, c)
                         else:
                             self.fill_rect(x + col * scale, y + row * scale, scale, scale, c)
-            x += 6 * scale
+            x += spacing * scale
 
-    def text_width(self, s, scale=1):
-        return len(str(s)) * 6 * scale
+    def text_width(self, s, scale=1, spacing=6):
+        return len(str(s)) * spacing * scale
 
-    # ---- flush to panel ----
+    # ---- flush to panel (LUT via join: much faster than per-byte indexing) ----
     def show(self):
         lut = self._lut
         if lut is None:
@@ -199,16 +199,8 @@ class Display:
         self._set_window(0, 0, W - 1, H - 1)
         self.dc.value(1)
         self.cs.value(0)
-        buf = self.buf
-        for y0 in range(0, H, 8):
-            chunk = bytearray(8 * W * 2)
-            pos = 0
-            for y in range(y0, y0 + 8):
-                base = (y * W) >> 1
-                for xb in range(W >> 1):
-                    chunk[pos:pos + 4] = lut[buf[base + xb]]
-                    pos += 4
-            self.spi.write(chunk)
+        # whole frame at once (~40 KB transient) - free heap on Pico W is >100 KB
+        self.spi.write(b''.join(map(lut.__getitem__, self.buf)))
         self.cs.value(1)
 
 

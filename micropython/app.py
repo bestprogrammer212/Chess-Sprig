@@ -33,18 +33,10 @@ END_STATUS = {'mate': 'MATE', 'resign': 'RESIGN', 'draw': 'DRAW', 'stalemate': '
               'noStart': 'NO START', 'cheat': 'CHEAT', 'variantEnd': 'END'}
 
 # NOTE: lichess board seeks only allow time*60 + 40*inc >= 480s (min 8+0) -> rapid/classical only
-# action tags: ('seek', tc, inc, color) | 'local' | 'puzzle' | 'tv' | 'games' | 'profile' | 'reboot'
-MENU = [('Local 2P', 'local', None, ''),
-        ('Rapid 10+0', 'seek', (10, 0, 'random'), ''),
-        ('Rapid 15+10', 'seek', (15, 10, 'random'), ''),
-        ('Classical 30+0', 'seek', (30, 0, 'random'), ''),
-        ('10+0 as White', 'seek', (10, 0, 'white'), ''),
-        ('10+0 as Black', 'seek', (10, 0, 'black'), ''),
-        ('Training', 'puzzle', None, ''),
-        ('TV', 'tv', None, ''),
-        ('My games', 'games', None, ''),
-        ('Profile', 'profile', None, ''),
-        ('Reboot', 'reboot', None, '')]
+# time controls (minutes, increment seconds). < 8 min -> played vs the AI bot
+# (board seeks only allow time*60 + 40*inc >= 480s); >= 8 min -> lobby seek vs humans.
+TIMES = [('Bullet 1+0', 1, 0), ('Blitz 3+0', 3, 0), ('Blitz 3+2', 3, 2), ('Blitz 5+0', 5, 0),
+         ('Rapid 10+0', 10, 0), ('Rapid 15+10', 15, 10), ('Classical 30+0', 30, 0)]
 
 
 def fmt_clock(ms):
@@ -57,6 +49,7 @@ class App:
         self.disp = display.Display()
         self.btn = buttons.Buttons()
         self.username = ''
+        self.bot_level = 3
 
     # ---------- generic screens ----------
     def splash(self):
@@ -73,7 +66,7 @@ class App:
         d = self.disp
         d.fill(D.PANEL)
         d.rect(2, 2, D.W - 4, D.H - 4, D.DIM)
-        d.text(title[:20], 6, 8, D.ACCENT, scale=2)
+        d.text(title[:13], max(4, (160 - len(title[:13]) * 12) // 2), 8, D.ACCENT, scale=2)
         y = 30
         for ln in lines[:9]:
             d.text(str(ln)[:24], 6, y, D.TEXT)
@@ -95,7 +88,7 @@ class App:
         while True:
             d = self.disp
             d.fill(D.OUTLINE)
-            d.text(title[:26], 4, 4, D.ACCENT, scale=1)
+            d.text(title[:26], max(2, (160 - len(title[:26]) * 6) // 2), 4, D.ACCENT, scale=1)
             d.fill_rect(0, 16, D.W, 1, D.DIM)
             y = 22
             for i, it in enumerate(items):
@@ -143,20 +136,46 @@ class App:
         else:
             self.status('LOGIN FAIL', ['HTTP %s' % st, 'check token', 'scope board:play'], wait=3)
 
+    def _wifi_ok(self):
+        try:
+            import network
+            return network.WLAN(network.STA_IF).isconnected()
+        except Exception:
+            return False
+
+    def _ensure_wifi(self):
+        if self._wifi_ok():
+            return
+        self.status('WIFI LOST', ['reconnecting...'], wait=0.5)
+        try:
+            wifi_con.ensure(WIFI_SSID, WIFI_PASSWORD)
+        except Exception as e:
+            print('wifi recover err', e)
+
     def menu_loop(self):
         while True:
-            sel = self.menu('CHESS-SPRIG', [m[0] for m in MENU])
+            self._ensure_wifi()
+            items = (['Local 2P']
+                     + ['%s%s' % (t[0], ' vsBot' if t[1] < 8 else '') for t in TIMES]
+                     + ['Bot Level L%d' % self.bot_level, 'Training', 'TV', 'My games', 'Profile', 'Reboot'])
+            sel = self.menu('CHESS-SPRIG', items)
             if sel is None:
                 continue
-            label, tag, a, b = MENU[sel]
+            if sel == 0:
+                self.local_game()
+                continue
+            if 1 <= sel <= len(TIMES):
+                _, tc, inc = TIMES[sel - 1]
+                self.play(tc, inc, 'random', vs_bot=(tc < 8))
+                continue
+            base = 1 + len(TIMES)
+            if sel == base:  # cycle bot level 1..8
+                self.bot_level = self.bot_level % 8 + 1
+                continue
+            tag = ['puzzle', 'tv', 'games', 'profile', 'reboot'][sel - base - 1]
             if tag == 'reboot':
                 import machine
                 machine.reset()
-            elif tag == 'seek':
-                tc, inc, color = a
-                self.play(tc, inc, color)
-            elif tag == 'local':
-                self.local_game()
             elif tag == 'puzzle':
                 self.puzzle()
             elif tag == 'tv':
@@ -167,7 +186,22 @@ class App:
                 self.profile()
 
     # ---------- game ----------
-    def play(self, tc, inc, color):
+    def play(self, tc, inc, color, vs_bot=False):
+        if vs_bot:
+            self.status('VS BOT', ['Stockfish L%d' % self.bot_level, '%d+%d' % (tc, inc)], wait=0.8)
+            body = 'level=%d&clock.limit=%d&clock.increment=%d&color=%s&rated=false' % (
+                self.bot_level, tc * 60, inc, color)
+            try:
+                st, ch = net.api_json('POST', '/api/challenge/ai', body=body, token=TOKEN)
+            except Exception as e:
+                print('bot challenge err', e)
+                st, ch = None, None
+            gid = (ch or {}).get('id') or lichess.my_game(TOKEN)
+            if st != 200 or not gid:
+                self.status('BOT FAIL', ['HTTP %s' % st, str(ch)[:20]], wait=3)
+                return
+            self.game(gid)
+            return
         self.status('SEEKING', ['%d+%d' % (tc, inc), color, 'waiting...'], wait=0.8)
         try:
             st, body = lichess.seek(TOKEN, color=color, time=tc, increment=inc)
@@ -237,6 +271,7 @@ class App:
                 ss = None
                 raw = None
                 gc.collect()
+                self._ensure_wifi()
                 time.sleep(0.5)
                 continue
             if line:
@@ -438,25 +473,25 @@ class App:
                     display.draw_piece(d, pc, x, y)
                 if (tx, ty) == cursor and blink:
                     for j in range(16):
-                        d.pixel(x + j, y, D.TEXT)
-                        d.pixel(x + j, y + 15, D.TEXT)
-                        d.pixel(x, y + j, D.TEXT)
-                        d.pixel(x + 15, y + j, D.TEXT)
+                        d.pixel(x + j, y, D.GREEN)
+                        d.pixel(x + j, y + 15, D.GREEN)
+                        d.pixel(x, y + j, D.GREEN)
+                        d.pixel(x + 15, y + j, D.GREEN)
         # side panel (x=128..159), same fields as the original
         d.fill_rect(128, 0, 32, D.H, D.PANEL)
-        top = names['b' if mycolor == 'w' else 'w'][:5]
-        bot = names[mycolor][:5] if mycolor else '?'
+        top = names['b' if mycolor == 'w' else 'w'][:6]
+        bot = names[mycolor][:6] if mycolor else '?'
         topclk = fmt_clock(btime if mycolor == 'w' else wtime)
         botclk = fmt_clock(wtime if mycolor == 'w' else btime)
-        st_txt = 'MY MOVE' if (game.active == mycolor and status == 'started') else                  ('OPP' if status == 'started' else END_STATUS.get(status, status or '')[:5])
-        d.text(top, 128, 2, D.TEXT)
-        d.text(topclk, 128, 12, D.TEXT)
-        d.text('mv %d' % len(game.moves), 128, 50, D.DIM)
-        d.text(game.moves[-1][:5] if game.moves else '', 128, 62, D.ACCENT)
-        d.text(st_txt[:5], 128, 74, D.DIM if st_txt != 'MY MOVE' else D.LIGHT_HL)
-        d.text(botclk, 128, 84, D.TEXT)
-        d.text(bot, 128, 96, D.TEXT)
-        d.text('K res', 128, 110, D.DIM)
+        st_txt = 'MYMOVE' if (game.active == mycolor and status == 'started') else ('OPP' if status == 'started' else END_STATUS.get(status, status or '')[:6])
+        d.text(top, 128, 2, D.DIM, spacing=5)
+        d.text(topclk, 128, 12, D.TEXT, spacing=5)
+        d.text(st_txt, 128, 26, D.GREEN if st_txt == 'MYMOVE' else D.DIM, spacing=5)
+        d.text('mv%d' % len(game.moves), 128, 38, D.DIM, spacing=5)
+        d.text(game.moves[-1][:6] if game.moves else '', 128, 50, D.ACCENT, spacing=5)
+        d.text(botclk, 128, 84, D.TEXT, spacing=5)
+        d.text(bot, 128, 96, D.DIM, spacing=5)
+        d.text('Kres', 128, 112, D.DIM, spacing=5)
         if promo is not None:
             for ty2 in range(2, 6):
                 for tx2 in range(1, 7):

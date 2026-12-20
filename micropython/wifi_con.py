@@ -39,19 +39,28 @@ def connect(ssid, password, timeout=30):
             return w
     except Exception:
         pass
-    t0 = monotonic()
-    try:
-        w.connect(ssid, password)
-    except Exception as e:
-        print('wifi: connect() raised', e)
-    while monotonic() - t0 < timeout:
+    for attempt in range(3):
+        t0 = monotonic()
         try:
-            if w.isconnected():
-                print('wifi: connected', w.ifconfig()[0])
-                return w
+            w.connect(ssid, password)
+        except Exception as e:
+            print('wifi: connect() raised', e)
+        while monotonic() - t0 < timeout:
+            try:
+                if w.isconnected():
+                    print('wifi: connected', w.ifconfig()[0])
+                    return w
+            except Exception:
+                pass
+            time.sleep(0.5)
+        print('wifi: attempt %d failed' % attempt)
+        try:
+            w.active(False)
+            time.sleep(2)
+            w.active(True)
+            time.sleep(2)
         except Exception:
             pass
-        time.sleep(0.5)
     print('wifi: FAILED', ssid)
     return None
 

@@ -195,7 +195,7 @@ def main():
     # capture rendered text
     texts = []
     orig_text = a.disp.text
-    a.disp.text = lambda s, x, y, c, scale=1: (texts.append(str(s)), orig_text(s, x, y, c, scale))[1]
+    a.disp.text = lambda s, x, y, c, scale=1, **kw: (texts.append(str(s)), orig_text(s, x, y, c, scale, **kw))[1]
     a.btn = FakeButtons(pump)
     a.username = 'tester'
 
@@ -206,7 +206,7 @@ def main():
 
     assert posted == [('simgame1', 'e7e5')], 'posted moves: %r' % posted
     flat = ' | '.join(texts)
-    assert 'MY MO' in flat, 'game screen never showed our turn (MY MO): %s' % flat[-300:]
+    assert 'MYMOVE' in flat, 'game screen never showed MYMOVE: %s' % flat[-300:]
     assert mp_app.END_STATUS['resign'] == 'RESIGN'
     print('SIM OK: posted=%r, board rendered our turn (MY MOVE seen)' % (posted,))
     print('last texts:', texts[-6:])

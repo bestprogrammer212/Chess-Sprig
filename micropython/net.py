@@ -8,6 +8,9 @@ import gc
 
 HOST = 'lichess.org'
 PORT = 443
+# last-resort hardcoded IPs (Cloudflare edges for lichess.org, Dec 2026)
+FALLBACK_IPS = {'lichess.org': ['104.20.23.26', '172.66.163.69'],
+                'explorer.lichess.ovh': ['104.26.2.101', '104.26.3.101', '172.67.75.8']}
 _dns_cache = {}
 
 
@@ -101,8 +104,11 @@ def resolve(host):
     ips = _dns_cache.get(host) or []
     if isinstance(ips, str):
         ips = [ips]
+    for ip in FALLBACK_IPS.get(host, []):
+        if ip not in ips:
+            ips.append(ip)
     if ips:
-        print('net: using cached ips', ips)
+        print('net: using cached/fallback ips', ips)
         return ips
     raise OSError('dns failed for ' + host)
 
@@ -112,13 +118,20 @@ def tls_connect(host, timeout=20, retries=5):
     Retries with a fresh socket on transient errors (ECONNABORTED etc.).
     Returns (tls_socket, raw_socket) - settimeout exists only on the raw socket."""
     last = None
-    try:
-        ips = resolve(host)
-    except Exception as e:
-        ips = []
-        last = e
+    ips = []
     for attempt in range(retries):
-        for ip in (ips or []):
+        try:  # re-resolve every attempt (router DNS is flaky) and merge with fallbacks
+            fresh = resolve(host)
+        except Exception as e:
+            fresh = []
+            last = e
+        for ip in fresh:
+            if ip not in ips:
+                ips.append(ip)
+        for ip in FALLBACK_IPS.get(host, []):
+            if ip not in ips:
+                ips.append(ip)
+        for ip in ips:
             s = None
             try:
                 s = socket.socket()
@@ -145,11 +158,6 @@ def tls_connect(host, timeout=20, retries=5):
                 gc.collect()
         if attempt < retries - 1:
             time.sleep(1.0 + attempt * 1.5)  # backoff: lichess sometimes RSTs (ECONNABORTED)
-            if not ips:
-                try:
-                    ips = resolve(host)
-                except Exception:
-                    ips = []
     raise last
 
 
@@ -307,7 +315,7 @@ def api_json(method, path, body=None, token=None, timeout=25):
     return status, obj
 
 
-def open_stream(path, token=None, host=HOST, poll_timeout=0.5):
+def open_stream(path, token=None, host=HOST, poll_timeout=0.1):
     """Open a long-lived NDJSON stream; raw socket timeout is short so the caller
     can poll buttons between events. Returns (tls_socket, raw_socket)."""
     ss, raw = tls_connect(host, 30)
