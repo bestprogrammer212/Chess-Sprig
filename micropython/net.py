@@ -26,23 +26,85 @@ def _save_dns_cache():
         pass
 
 
-def resolve(host):
-    """Return (ip, port); uses/refreshes /dnscache on failure."""
+def _dns_udp(host, server, timeout=3):
+    """Minimal DNS A-record query over UDP (bypasses the flaky router DNS)."""
+    q = b''
+    for part in host.split('.'):
+        q += bytes((len(part),)) + part.encode()
+    q += b'\x00'
+    pkt = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' + q + b'\x00\x01\x00\x01'
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
     try:
-        ai = socket.getaddrinfo(host, PORT)
-        ip = ai[0][-1][0]
-        _dns_cache[host] = ip
-        _save_dns_cache()
-        return ip, PORT
+        s.sendto(pkt, (server, 53))
+        data, _ = s.recvfrom(512)
+    finally:
+        s.close()
+    ancount = data[6] * 256 + data[7]
+    i = 12
+    while True:  # skip question name
+        l = data[i]
+        if l == 0:
+            i += 1
+            break
+        if l & 0xC0:
+            i += 2
+            break
+        i += l + 1
+    i += 4  # qtype + qclass
+    ips = []
+    for _ in range(ancount):
+        while True:  # skip answer name
+            l = data[i]
+            if l == 0:
+                i += 1
+                break
+            if l & 0xC0:
+                i += 2
+                break
+            i += l + 1
+        rtype = data[i] * 256 + data[i + 1]
+        rdlen = data[i + 8] * 256 + data[i + 9]
+        i += 10
+        if rtype == 1 and rdlen == 4:
+            ips.append('%d.%d.%d.%d' % (data[i], data[i + 1], data[i + 2], data[i + 3]))
+        i += rdlen
+    return ips
+
+
+def resolve(host):
+    """Return a list of IPs: system DNS -> DNS-over-UDP (1.1.1.1/8.8.8.8/9.9.9.9) -> /dnscache."""
+    try:
+        ips = []
+        for ai in socket.getaddrinfo(host, PORT):
+            ip = ai[-1][0]
+            if ip not in ips:
+                ips.append(ip)
+        if ips:
+            _dns_cache[host] = ips
+            _save_dns_cache()
+            return ips
     except Exception as e:
-        print('net: dns failed for', host, e)
-        if not _dns_cache:
-            _load_dns_cache()
-        ip = _dns_cache.get(host)
-        if ip:
-            print('net: using cached ip', ip)
-            return ip, PORT
-        raise
+        print('net: system dns failed for', host, e)
+    for srv in ('1.1.1.1', '8.8.8.8', '9.9.9.9'):
+        try:
+            ips = _dns_udp(host, srv)
+            if ips:
+                print('net: dns via', srv, ips)
+                _dns_cache[host] = ips
+                _save_dns_cache()
+                return ips
+        except Exception as e:
+            print('net: udp dns via', srv, 'failed', e)
+    if not _dns_cache:
+        _load_dns_cache()
+    ips = _dns_cache.get(host) or []
+    if isinstance(ips, str):
+        ips = [ips]
+    if ips:
+        print('net: using cached ips', ips)
+        return ips
+    raise OSError('dns failed for ' + host)
 
 
 def tls_connect(host, timeout=20, retries=5):
@@ -50,33 +112,44 @@ def tls_connect(host, timeout=20, retries=5):
     Retries with a fresh socket on transient errors (ECONNABORTED etc.).
     Returns (tls_socket, raw_socket) - settimeout exists only on the raw socket."""
     last = None
+    try:
+        ips = resolve(host)
+    except Exception as e:
+        ips = []
+        last = e
     for attempt in range(retries):
-        s = None
-        try:
-            ip, port = resolve(host)
-            s = socket.socket()
-            s.settimeout(timeout)
-            s.connect((ip, port))
+        for ip in (ips or []):
+            s = None
             try:
-                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                s = socket.socket()
+                s.settimeout(timeout)
+                s.connect((ip, PORT))
                 try:
-                    ctx.verify_mode = ssl.CERT_NONE  # no CA storage -> saves RAM; home WiFi only
+                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    try:
+                        ctx.verify_mode = ssl.CERT_NONE  # no CA storage -> saves RAM; home WiFi only
+                    except Exception:
+                        pass
+                    ss = ctx.wrap_socket(s, server_hostname=host)
+                except Exception:
+                    ss = ssl.wrap_socket(s, server_hostname=host, cert_reqs=ssl.CERT_NONE)
+                return ss, s
+            except Exception as e:
+                last = e
+                print('net: tls_connect %s attempt %d failed: %r' % (ip, attempt, e))
+                try:
+                    if s:
+                        s.close()
                 except Exception:
                     pass
-                ss = ctx.wrap_socket(s, server_hostname=host)
-            except Exception:
-                ss = ssl.wrap_socket(s, server_hostname=host, cert_reqs=ssl.CERT_NONE)
-            return ss, s
-        except Exception as e:
-            last = e
-            print('net: tls_connect attempt %d failed: %r' % (attempt, e))
-            try:
-                if s:
-                    s.close()
-            except Exception:
-                pass
-            gc.collect()
+                gc.collect()
+        if attempt < retries - 1:
             time.sleep(1.0 + attempt * 1.5)  # backoff: lichess sometimes RSTs (ECONNABORTED)
+            if not ips:
+                try:
+                    ips = resolve(host)
+                except Exception:
+                    ips = []
     raise last
 
 
@@ -242,7 +315,8 @@ def open_stream(path, token=None, host=HOST, poll_timeout=0.5):
     req += 'Accept: application/x-ndjson\r\n'
     if token:
         req += 'Authorization: Bearer %s\r\n' % token
-    req += 'Connection: close\r\n\r\n'  # HTTP/1.0: response is never chunked -> clean NDJSON lines
+    req += '\r\n'  # HTTP/1.0: response is never chunked -> clean NDJSON lines
+    # (no "Connection: close" header: with it, lichess stalls the stream body)
     ss.write(req.encode())
     status, headers = _read_headers(ss)
     if status != 200:
