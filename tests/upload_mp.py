@@ -61,9 +61,9 @@ def main():
         if f == 'config.py':
             contents[f] = cfg
         else:
-            with open(os.path.join(MP, f), encoding='utf-8') as fh:
+            with open(os.path.join(MP, f), 'rb') as fh:   # .mpy files are binary
                 contents[f] = fh.read()
-    want = {f: hashlib.sha256(contents[f].encode()).hexdigest()[:32] for f in FILES}
+    want = {f: hashlib.sha256(contents[f] if isinstance(contents[f], bytes) else contents[f].encode()).hexdigest()[:32] for f in FILES}
 
     print('opening', PORT, '@115200 ...', flush=True)
     ser = None
@@ -148,12 +148,14 @@ def main():
     send_line('', 8)
 
     def repl_write(name, content):
-        b64 = base64.b64encode(content.encode()).decode()
+        if isinstance(content, str):
+            content = content.encode()
+        b64 = base64.b64encode(content).decode()
         # one small paste block per chunk: paste mode has no 256B line limit, but the
         # paste buffer is small - a single huge block can stall/overflow it
-        paste_exec(["import ubinascii", "f=open(%r,'w');f.close()" % name], 10)
+        paste_exec(["import ubinascii", "f=open(%r,'wb');f.close()" % name], 10)
         for i in range(0, len(b64), 1500):
-            paste_exec(["f=open(%r,'a');f.write(ubinascii.a2b_base64(%r));f.close()"
+            paste_exec(["f=open(%r,'ab');f.write(ubinascii.a2b_base64(%r));f.close()"
                         % (name, b64[i:i + 1500])], 10)
         paste_exec(["import gc;gc.collect()",
                     "print('WROTE %s', len(open(%r,'rb').read()))" % (name, name)], 15)

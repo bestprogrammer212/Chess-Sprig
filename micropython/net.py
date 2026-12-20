@@ -113,6 +113,32 @@ def resolve(host):
     raise OSError('dns failed for ' + host)
 
 
+_tls_reserve = None
+try:
+    # Contiguous block for the TLS handshake (gc never compacts; main.py imports
+    # net right after a gc.collect(), so this lands as one big chunk).
+    _tls_reserve = bytearray(24576)
+except Exception:
+    _tls_reserve = None
+
+
+def _release_reserve():
+    global _tls_reserve
+    r = _tls_reserve
+    _tls_reserve = None
+    del r
+    gc.collect()
+
+
+def _reacquire_reserve():
+    global _tls_reserve
+    if _tls_reserve is None:
+        try:
+            _tls_reserve = bytearray(24576)
+        except Exception:
+            _tls_reserve = None
+
+
 def tls_connect(host, timeout=20, retries=5):
     """TCP connect first, then wrap with TLS (connect-then-wrap works on rp2).
     Retries with a fresh socket on transient errors (ECONNABORTED etc.).
@@ -137,6 +163,7 @@ def tls_connect(host, timeout=20, retries=5):
                 s = socket.socket()
                 s.settimeout(timeout)
                 s.connect((ip, PORT))
+                _release_reserve()
                 try:
                     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
                     try:
@@ -146,6 +173,7 @@ def tls_connect(host, timeout=20, retries=5):
                     ss = ctx.wrap_socket(s, server_hostname=host)
                 except Exception:
                     ss = ssl.wrap_socket(s, server_hostname=host, cert_reqs=ssl.CERT_NONE)
+                _reacquire_reserve()
                 return ss, s
             except Exception as e:
                 last = e

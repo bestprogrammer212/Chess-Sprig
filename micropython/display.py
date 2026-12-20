@@ -74,122 +74,176 @@ except Exception:  # CPython (PC tests) - pure Python fallback
 
 
 # ---- 16x16 piece bitmaps ('.'=empty 'o'=outline 'f'=fill 's'=shade) ----
-_PIECES = {
+# Symmetric by construction: every row of P/B/R/Q/K is generated from an 8-char
+# left half mirrored to the right (palindrome). The knight is a profile, so the
+# black knight is the exact mirror image of the white one.
+def _rev(r):
+    out = ''
+    for i in range(len(r) - 1, -1, -1):
+        out += r[i]
+    return out
+
+
+def _sym(h):
+    return h + _rev(h)
+
+_HALF = {
     'P': (
-        "................",
-        ".....oooo.......",
-        "....offffo......",
-        "....offffo......",
-        "....osfffo......",
-        ".....oooo.......",
-        "....oooooo......",
-        "...offffffo.....",
-        "...offffffo.....",
-        "...osfffffo.....",
-        "....oooooo......",
-        "...oooooooo.....",
-        "..offffffffo....",
-        "..osfffffffso...",
-        "..oooooooooo....",
-        "................",
-    ),
-    'N': (
-        "................",
-        "...oo...........",
-        "..offo..........",
-        "..offfo.........",
-        "..osfffo........",
-        "..offfffo.......",
-        "..offffffo......",
-        "..offffffffo....",
-        ".oooffffffffo...",
-        ".ooooofffffo....",
-        "....ooofffo.....",
-        "...ooffffoo.....",
-        "..ooffffffo.....",
-        "..osffffffo.....",
-        "..oooooooooo....",
-        "................",
+        "........",
+        "......oo",
+        ".....off",
+        ".....sff",
+        "......oo",
+        "....oooo",
+        "...offff",
+        "...osfff",
+        "....oooo",
+        "...ooooo",
+        "..offfff",
+        "..osffff",
+        "..oooooo",
+        "........",
+        "........",
+        "........",
     ),
     'B': (
-        "................",
-        ".......o........",
-        "......ofo.......",
-        "......ooo.......",
-        ".....offfo......",
-        "....ooffffo.....",
-        "....ooffffo.....",
-        "....osffffo.....",
-        "...oofffffo.....",
-        "...oosfffso.....",
-        "....oofffo......",
-        "...oofffffo.....",
-        "..ooffffffffo...",
-        "..osfffffffso...",
-        "..oooooooooo....",
-        "................",
+        "........",
+        ".......o",
+        "......of",
+        "......oo",
+        ".....off",
+        "....offf",
+        "....osff",
+        "...offff",
+        "...osfff",
+        "....offf",
+        "...offff",
+        "..offfff",
+        "..osffff",
+        "..oooooo",
+        "........",
+        "........",
     ),
     'R': (
-        "................",
-        "..oo..oo..oo....",
-        "..oo..oo..oo....",
-        "..oooooooooo....",
-        "..offffffffo....",
-        "..osfffffffso...",
-        "...oooooooo.....",
-        "...oofffffo.....",
-        "...offffffo.....",
-        "...osfffffo.....",
-        "..oooooooooo....",
-        "..offfffffffo...",
-        "..osffffffffso..",
-        "..oooooooooooo..",
-        "................",
-        "................",
+        "........",
+        "..oo..oo",
+        "..oooooo",
+        "..offfff",
+        "..osffff",
+        "....oooo",
+        "....offf",
+        "...offff",
+        "...osfff",
+        "..offfff",
+        "..osffff",
+        "..oooooo",
+        "........",
+        "........",
+        "........",
+        "........",
     ),
     'Q': (
-        "................",
-        "..o...o...o...o.",
-        ".ofo..ofo..ofo..",
-        ".ooooooooooooo..",
-        "..osfffffffso...",
-        "....ooffffo.....",
-        "....offfffo.....",
-        "...oofffffo.....",
-        "...osfffffo.....",
-        "..oofffffffo....",
-        "..osffffffffo...",
-        ".ooffffffffffo..",
-        ".osffffffffffso.",
-        "..oooooooooooo..",
-        "................",
-        "................",
+        "........",
+        ".o.o.o.o",
+        "..oooooo",
+        "..osffff",
+        "....oooo",
+        "....offf",
+        "...offff",
+        "...osfff",
+        "..offfff",
+        "..osffff",
+        ".offffff",
+        ".osfffff",
+        "..oooooo",
+        "........",
+        "........",
+        "........",
     ),
     'K': (
-        "................",
-        "......oo........",
-        ".....o..o.......",
-        "......oo........",
-        "......oo........",
-        ".....ooffo......",
-        "....ooffffo.....",
-        "....osffffo.....",
-        "....oofffo......",
-        "...oofffffo.....",
-        "...osfffffo.....",
-        "..ooffffffffo...",
-        "..osfffffffso...",
-        "..oooooooooo....",
-        "................",
-        "................",
+        ".......o",
+        ".......o",
+        "..oooooo",
+        "..oooooo",
+        ".......o",
+        "......oo",
+        ".....off",
+        ".....sff",
+        "....offf",
+        "...offff",
+        "..offfff",
+        "..osffff",
+        "..oooooo",
+        "........",
+        "........",
+        "........",
     ),
 }
 
+_N_ROWS = (
+    "................",
+    "...oo...........",
+    "..offo..........",
+    "..offfo.........",
+    "..osfffo........",
+    "..offfffo.......",
+    "..offffffo......",
+    "..offffffffo....",
+    ".oooffffffffo...",
+    ".ooooofffffo....",
+    "....ooofffo.....",
+    "...ooffffoo.....",
+    "..ooffffffo.....",
+    "..osffffffo.....",
+    "..oooooooooo....",
+    "................",
+)
+
+_PIECES = {}
+for _c in 'PBRQK':
+    _PIECES[_c] = tuple(_sym(h) for h in _HALF[_c])
+    _PIECES[_c.lower()] = _PIECES[_c]
+_PIECES['N'] = _N_ROWS
+_PIECES['n'] = tuple(_rev(r) for r in _N_ROWS)
+
+
+def _bake(rows, fillc, shadec):
+    """Pre-render one piece into a 16x16 GS4_HMSB framebuffer (C-speed blit later)."""
+    b = bytearray(16 * 8)                    # 16x16 4bpp = 128 bytes
+    fb = _framebuf.FrameBuffer(b, 16, 16, _framebuf.GS4_HMSB)
+    for yy in range(16):
+        row = rows[yy]
+        for xx in range(16):
+            ch = row[xx]
+            if ch == 'o':
+                fb.pixel(xx, yy, OUTLINE)
+            elif ch == 'f':
+                fb.pixel(xx, yy, fillc)
+            elif ch == 's':
+                fb.pixel(xx, yy, shadec)
+    return fb
+
+
+try:
+    import framebuf as _framebuf
+    _PIECE_FB = {}
+    for _ch, _rows in _PIECES.items():
+        _w = _ch.isupper()
+        _PIECE_FB[_ch] = _bake(_rows, WFILL if _w else BFILL, WSHADE if _w else DARK)
+except Exception:                             # CPython PC tests: no framebuf module
+    _framebuf = None
+    _PIECE_FB = None
+
 
 def draw_piece(d, pc, px, py):
-    """16x16 bitmap chess piece (nicer design than the old rect-sprites)."""
+    """16x16 bitmap chess piece. On the Pico this is a single C-speed framebuf blit
+    of a pre-rendered sprite (the old per-pixel Python loop was the perf bottleneck)."""
+    fb = _PIECE_FB.get(pc) if _PIECE_FB is not None else None
+    if fb is not None and d.fb is not None:
+        d.fb.blit(fb, px, py)
+        return
     white = pc.isupper()
-    rows = _PIECES[pc.upper()]
+    rows = _PIECES[pc]
     f = WFILL if white else BFILL
     s = WSHADE if white else DARK   # highlight on black pieces
     for yy in range(16):
@@ -218,7 +272,7 @@ _INIT = (
 
 
 class Display:
-    def __init__(self):
+    def __init__(self, start_thread=True):
         self.spi = machine.SPI(0, baudrate=SPI_BAUD, polarity=0, phase=0,
                                sck=machine.Pin(PIN_SCK), mosi=machine.Pin(PIN_MOSI),
                                miso=machine.Pin(PIN_MISO))
@@ -242,7 +296,8 @@ class Display:
         self._init_hw()
         self.bl.value(1)
         self.fill(OUTLINE)
-        self._start_render_thread()
+        if start_thread:
+            self._start_render_thread()
         self.show()
 
     # ---- core-1 render thread ----
@@ -251,6 +306,13 @@ class Display:
     #   core1:  wait for pending, flush the front buffer, mark idle.
     # Main only draws into self.buf, core1 only reads self.fbuf, and the copy happens
     # only while core1 is idle -> no tearing.
+    def start_render(self):
+        """Start the core-1 flush thread (call AFTER WiFi is up: the thread stack
+        allocation before the CYW43 driver buffers fragments the heap so badly
+        that the TLS handshake would fail with ENOMEM)."""
+        if not self._thr:
+            self._start_render_thread()
+
     def _start_render_thread(self):
         try:
             import _thread

@@ -1,5 +1,4 @@
-# never commit WiFi credentials
-wifi.json
-__pycache__/
-*.pyc
 micropython/config.py
+micropython/*.mpy
+build/
+__pycache__/

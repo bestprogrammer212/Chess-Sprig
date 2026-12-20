@@ -54,9 +54,12 @@ def fmt_clock(ms):
 
 
 class App:
-    def __init__(self):
-        self.disp = display.Display()
-        self.btn = buttons.Buttons()
+    def __init__(self, disp=None):
+        # Display buffers want a fresh contiguous heap -> main.py creates the
+        # Display before importing the rest and passes it in. Buttons + render
+        # thread are started in boot() after WiFi (heap layout).
+        self.disp = disp if disp is not None else display.Display(start_thread=False)
+        self.btn = None
         self.username = ''
         self.bot_level = 3
 
@@ -90,10 +93,13 @@ class App:
             t0 = monotonic()
             while monotonic() - t0 < wait:
                 time.sleep(0.1)
-        else:
-            self.btn.clear()
-            while not self.btn.pressed():
-                time.sleep(0.03)
+            return None
+        self.btn.clear()
+        while True:
+            pr = self.btn.pressed()
+            if pr:
+                return pr
+            time.sleep(0.03)
 
     def confirm(self, title, lines):
         """Modal yes/no popup over the current frame. Returns True on I, False on J."""
@@ -115,7 +121,7 @@ class App:
                 return False
             time.sleep(0.03)
 
-    def menu(self, title, items, icons=None, footer='W/S  I ok  J back'):
+    def menu(self, title, items, icons=None, footer='W/S  I ok  J back', extra=()):
         """Scrollable menu with header bar, piece icons and heap footer.
         Returns selected index, or None on J (back)."""
         ROWH = 16
@@ -156,6 +162,9 @@ class App:
             d.text('%dK' % _heap_k(), D.W - 22, D.H - 8, D.DIM)
             d.show()
             pr = self.btn.pressed()
+            for k in extra:
+                if k in pr:
+                    return k
             if 'W' in pr or (self.btn.held('W') and self.btn.repeat('W')):
                 sel = (sel - 1) % n
             elif 'S' in pr or (self.btn.held('S') and self.btn.repeat('S')):
@@ -176,6 +185,10 @@ class App:
         except Exception as e:
             print('wifi error', e)
             w = None
+        # buttons + render thread only AFTER WiFi: allocating them before the
+        # CYW43 driver buffers fragments the heap so TLS fails with ENOMEM
+        self.btn = buttons.Buttons()
+        self.disp.start_render()
         if w is None:
             self.status('NO WIFI', ['check config.py', 'WIFI_*'], wait=3)
         else:
@@ -227,15 +240,24 @@ class App:
                 self.play(tc, inc, 'random', vs_bot=False)
             elif tag == 'bot':
                 fast = [t for t in TIMES if t[1] < 8]
-                items = [t[0] for t in fast] + ['Level L%d' % self.bot_level, 'Back']
-                s2 = self.menu('VS BOT', items, icons=['P'] * len(fast) + ['q', None])
-                if s2 is None or s2 == len(items) - 1:
-                    continue
-                if s2 == len(fast):  # cycle bot level 1..8
-                    self.bot_level = self.bot_level % 8 + 1
-                    continue
-                _, tc, inc = fast[s2]
-                self.play(tc, inc, 'random', vs_bot=True)
+                while True:
+                    items = [t[0] for t in fast] + ['Level L%d' % self.bot_level, 'Back']
+                    s2 = self.menu('VS BOT', items, icons=['P'] * len(fast) + ['q', None],
+                                   footer='W/S I ok A/D lvl J back', extra=('A', 'D'))
+                    if s2 == 'A':
+                        self.bot_level = self.bot_level - 1 if self.bot_level > 1 else 8
+                        continue
+                    if s2 == 'D':
+                        self.bot_level = self.bot_level % 8 + 1
+                        continue
+                    if s2 is None or s2 == len(items) - 1:
+                        break
+                    if s2 == len(fast):  # I on the level row cycles too
+                        self.bot_level = self.bot_level % 8 + 1
+                        continue
+                    _, tc, inc = fast[s2]
+                    self.play(tc, inc, 'random', vs_bot=True)
+                    break
             elif tag == 'puzzle':
                 self.puzzle()
             elif tag == 'tv':
@@ -251,20 +273,21 @@ class App:
     # ---------- game ----------
     def play(self, tc, inc, color, vs_bot=False):
         if vs_bot:
-            self.status('VS BOT', ['Stockfish L%d' % self.bot_level, '%d+%d' % (tc, inc)], wait=0.8)
-            body = 'level=%d&clock.limit=%d&clock.increment=%d&color=%s&rated=false' % (
-                self.bot_level, tc * 60, inc, color)
-            try:
-                st, ch = net.api_json('POST', '/api/challenge/ai', body=body, token=TOKEN)
-            except Exception as e:
-                print('bot challenge err', e)
-                st, ch = None, None
-            gid = (ch or {}).get('id') or lichess.my_game(TOKEN)
-            if st not in (200, 201) or not gid:   # /api/challenge/ai answers 201
-                self.status('BOT FAIL', ['HTTP %s' % st, str(ch)[:20]], wait=3)
-                return
-            self.game(gid, tc, inc)
-            return
+            while True:   # I on the result screen = rematch, J = back to menu
+                self.status('VS BOT', ['Stockfish L%d' % self.bot_level, '%d+%d' % (tc, inc)], wait=0.8)
+                body = 'level=%d&clock.limit=%d&clock.increment=%d&color=%s&rated=false' % (
+                    self.bot_level, tc * 60, inc, color)
+                try:
+                    st, ch = net.api_json('POST', '/api/challenge/ai', body=body, token=TOKEN)
+                except Exception as e:
+                    print('bot challenge err', e)
+                    st, ch = None, None
+                gid = (ch or {}).get('id') or lichess.my_game(TOKEN)
+                if st not in (200, 201) or not gid:   # /api/challenge/ai answers 201
+                    self.status('BOT FAIL', ['HTTP %s' % st, str(ch)[:20]], wait=3)
+                    return
+                if self.game(gid, tc, inc, bot=True) != 'I':
+                    return
         self.status('SEEKING', ['%d+%d' % (tc, inc), color, 'waiting...'], wait=0.8)
         try:
             st, body = lichess.seek(TOKEN, color=color, time=tc, increment=inc)
@@ -321,7 +344,7 @@ class App:
                 return (nx, ny)
         return cursor
 
-    def game(self, gid, tc=10, inc=0):
+    def game(self, gid, tc=10, inc=0, bot=False):
         """Live game via POLLING GET /api/account/playing every 1.5s (FEN + lastMove +
         status + isMyTurn + secondsLeft). Robust on the Pico: normal HTTPS requests
         work reliably, the long-lived NDJSON stream often stalls."""
@@ -348,10 +371,13 @@ class App:
         poll_err = 0
         seen_game = False
         color_seen = False
+        dots_key = None
+        dots = {}
+        chk = None
         while True:
             now = monotonic()
             # ---- poll game state ----
-            if now - last_poll > 1.5:
+            if now - last_poll > 2.5:
                 last_poll = now
                 try:
                     st, obj = net.api_json('GET', '/api/account/playing', token=TOKEN)
@@ -422,9 +448,14 @@ class App:
                     if status in ('draw', 'stalemate', 'aborted', 'noStart', 'cheat', 'variantEnd'):
                         winner = None
                     res = 'YOU WIN' if winner == mycolor else ('YOU LOSE' if winner else END_STATUS.get(status, status.upper()))
-                self.status(res, ['%s' % END_STATUS.get(status, status),
-                                  'vs %s' % names['b' if mycolor == 'w' else 'w'][:20], 'J: menu'], wait=0)
-                return
+                lines = ['%s' % END_STATUS.get(status, status),
+                         'vs %s' % names['b' if mycolor == 'w' else 'w'][:20]]
+                if bot:
+                    lines.append('I: rematch  J: menue')
+                    key = self.status(res, lines, wait=0)
+                    return 'I' if key and 'I' in key else None
+                self.status(res, lines + ['J: menu'], wait=0)
+                return None
             # ---- input ----
             pr = btn.pressed()
             if promo is not None:
@@ -546,9 +577,20 @@ class App:
                 dirty = True
             if dirty or sec != last_second:
                 last_second = sec
+                dkey = (last_fen, selected)
+                if dkey != dots_key:
+                    dots_key = dkey
+                    dots = {}
+                    if selected is not None:
+                        fsq = selected[1]
+                        for m in game.legal():
+                            if m[0] == fsq:
+                                dots[m[1]] = game.board[m[1]] != '' or m[3] == 2
+                    chk = game.check_sq()
                 wt = wtime - (now - ts) * 1000 if game.active == 'w' else wtime
                 bt = btime - (now - ts) * 1000 if game.active == 'b' else btime
-                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink)
+                self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink,
+                               dots=dots, chk=chk)
                 dirty = False
             time.sleep(0.02)
 
@@ -561,7 +603,7 @@ class App:
 
     # ---------- board rendering (same design as the original CircuitPython build) ----------
     def draw_game(self, game, mycolor, cursor, selected, wtime, btime, status, names, flip, promo, blink,
-                  chat='', draw_offered=False, opt=False):
+                  chat='', draw_offered=False, opt=False, dots=None, chk=None):
         d = self.disp
         d.fill(D.PANEL)
         flipped = flip or mycolor == 'b'
@@ -569,14 +611,16 @@ class App:
         last = game.moves[-1] if game.moves else ''
         lf = chess.name_sq(last[0:2]) if len(last) >= 4 else -1
         lt = chess.name_sq(last[2:4]) if len(last) >= 4 else -1
-        # legal-target dots for the selected piece
-        dots = {}
-        if selected is not None:
-            fsq = selected[1]
-            for m in game.legal():
-                if m[0] == fsq:
-                    dots[m[1]] = board[m[1]] != '' or m[3] == 2
-        chk = game.check_sq()
+        # legal-target dots for the selected piece (cached by the caller)
+        if dots is None:
+            dots = {}
+            if selected is not None:
+                fsq = selected[1]
+                for m in game.legal():
+                    if m[0] == fsq:
+                        dots[m[1]] = board[m[1]] != '' or m[3] == 2
+        if chk is None:
+            chk = game.check_sq()
         for ty in range(8):
             for tx in range(8):
                 file = 7 - tx if flipped else tx
@@ -1000,7 +1044,7 @@ class App:
             self.status('PROFILE FAIL', ['HTTP %s' % st, 'J: menu'], wait=0)
 
 
-def main():
-    a = App()
+def main(disp=None):
+    a = App(disp)
     a.boot()
     a.menu_loop()
