@@ -170,3 +170,16 @@ Content-Length / until-close, including split `recv()` calls), NDJSON, query enc
 - Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program
   does not hard-crash.
 - The SD card is intentionally unused (SPI0 is shared with the display).
+
+---
+
+## MicroPython edition (full rewrite)
+
+If CircuitPython's RAM is still too tight (TLS `MemoryError`), use the **mainline
+MicroPython** rewrite in [`micropython/`](micropython/README.md): flash the Pico W
+UF2 from <https://micropython.org/download/RPI_PICO_W/>, upload the files with
+`python tests/upload_mp.py COM8 D:` (or Thonny), put your token + WiFi into
+`config.py`. MicroPython leaves ~160-215 KB heap free on the Pico W, so the TLS
+handshake has room; the app itself uses ~15 KB (4bpp framebuffer). PC tests:
+`python -m unittest discover -s tests` and a headless full-game simulation with
+`python tests/sim_game.py`.

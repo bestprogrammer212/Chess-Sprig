@@ -2,3 +2,4 @@
 wifi.json
 __pycache__/
 *.pyc
+micropython/config.py
