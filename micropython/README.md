@@ -63,7 +63,20 @@ mpremote reset
 - **Wichtig:** Das Token, das im Chat gepostet wurde, solltest du dort widerrufen
   und ein neues erzeugen.
 
-## 4. Bedienung
+## 4. Hinweise zur Lichess Board API
+
+- `POST /api/board/seek` antwortet `200` mit **leerem Body** — die gameId kommt
+  danach über `GET /api/account/playing` (`nowPlaying[0].gameId`).
+- `time` ist in **Minuten**; Board-Seeks brauchen `time*60 + 40*increment >= 480`
+  (mindestens 8+0) — Blitz/Bullet gehen über diesen Endpoint nicht (dafür gäbe
+  es `/api/challenge/{user}`).
+- Der NDJSON-Stream wird mit **HTTP/1.0** angefragt, damit lichess nicht chunked
+  antwortet (Chunk-Rahmen würden die JSON-Zeilen zerstören).
+- TLS-Verbindungen bekommen von lichess ab und zu einen RST (Rate-Limit) —
+  `net.tls_connect` retried deshalb mit Backoff, der Stream wird bei Verlust
+  automatisch neu geöffnet.
+
+## 5. Bedienung
 
 - Menü: **W/S** wählen, **I** starten, **J** zurück
 - Im Spiel: **W/A/S/D** = Cursor, **I** = Figur wählen / Zug bestätigen,
@@ -72,7 +85,7 @@ mpremote reset
 - Promotion: Zielfeld auf der letzten Reihe wählen -> **A/D** Figur wählen, **I** ok
 - Live-Züge des Gegners kommen über den NDJSON-Stream (`/api/board/game/stream/...`)
 
-## 5. Tests (auf dem PC, CPython)
+## 6. Tests (auf dem PC, CPython)
 
 ```cmd
 python -m unittest discover -s tests     # 57 Tests: Engine (Perft), net, …
