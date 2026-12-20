@@ -33,12 +33,18 @@ END_STATUS = {'mate': 'MATE', 'resign': 'RESIGN', 'draw': 'DRAW', 'stalemate': '
               'noStart': 'NO START', 'cheat': 'CHEAT', 'variantEnd': 'END'}
 
 # NOTE: lichess board seeks only allow time*60 + 40*inc >= 480s (min 8+0) -> rapid/classical only
-MENU = [('Rapid 10+0', 10, 0, 'random'),
-        ('Rapid 15+10', 15, 10, 'random'),
-        ('Classical 30+0', 30, 0, 'random'),
-        ('10+0 as White', 10, 0, 'white'),
-        ('10+0 as Black', 10, 0, 'black'),
-        ('Reboot', None, None, None)]
+# action tags: ('seek', tc, inc, color) | 'local' | 'puzzle' | 'tv' | 'games' | 'profile' | 'reboot'
+MENU = [('Local 2P', 'local', None, ''),
+        ('Rapid 10+0', 'seek', (10, 0, 'random'), ''),
+        ('Rapid 15+10', 'seek', (15, 10, 'random'), ''),
+        ('Classical 30+0', 'seek', (30, 0, 'random'), ''),
+        ('10+0 as White', 'seek', (10, 0, 'white'), ''),
+        ('10+0 as Black', 'seek', (10, 0, 'black'), ''),
+        ('Training', 'puzzle', None, ''),
+        ('TV', 'tv', None, ''),
+        ('My games', 'games', None, ''),
+        ('Profile', 'profile', None, ''),
+        ('Reboot', 'reboot', None, '')]
 
 
 def fmt_clock(ms):
@@ -142,11 +148,23 @@ class App:
             sel = self.menu('CHESS-SPRIG', [m[0] for m in MENU])
             if sel is None:
                 continue
-            label, tc, inc, color = MENU[sel]
-            if tc is None:
+            label, tag, a, b = MENU[sel]
+            if tag == 'reboot':
                 import machine
                 machine.reset()
-            self.play(tc, inc, color)
+            elif tag == 'seek':
+                tc, inc, color = a
+                self.play(tc, inc, color)
+            elif tag == 'local':
+                self.local_game()
+            elif tag == 'puzzle':
+                self.puzzle()
+            elif tag == 'tv':
+                self.tv()
+            elif tag == 'games':
+                self.my_games()
+            elif tag == 'profile':
+                self.profile()
 
     # ---------- game ----------
     def play(self, tc, inc, color):
@@ -450,6 +468,315 @@ class App:
                     d.rect(bx, by, SQ, SQ, D.LIGHT_HL)
             d.text('Promote', 40, 100, D.TEXT)
         d.show()
+
+
+    # ---------- helpers ----------
+    def _cursor_sq(self, cursor, flipped):
+        if flipped:
+            return (7 - cursor[1]) * 8 + (7 - cursor[0])
+        return cursor[1] * 8 + cursor[0]
+
+    def _board_input(self, game, cursor, selected, promo, flipped):
+        """Shared cursor/promo input. Returns (cursor, selected, promo, uci, back, flip)."""
+        btn = self.btn
+        pr = btn.pressed()
+        if promo is not None:
+            if 'A' in pr or 'W' in pr:
+                promo[0] = (promo[0] - 1) % 4
+            elif 'D' in pr or 'S' in pr:
+                promo[0] = (promo[0] + 1) % 4
+            elif 'I' in pr:
+                frm, to = promo[1], promo[2]
+                want = 'qrbn'[promo[0]]
+                for m in game.legal():
+                    if m[0] == frm and m[1] == to and m[2] == want:
+                        return cursor, None, None, chess.uci_of(m), False, False
+                return cursor, None, None, None, False, False
+            elif 'J' in pr:
+                return cursor, None, None, None, False, False
+            return cursor, selected, promo, None, False, False
+        back = False
+        flip = 'L' in pr
+        if 'J' in pr:
+            if selected is not None:
+                selected = None
+            else:
+                back = True
+        moved = False
+        for name, df, dr in (('A', -1, 0), ('D', 1, 0), ('W', 0, -1), ('S', 0, 1)):
+            if name in pr or (btn.held(name) and btn.repeat(name)):
+                cursor = ((cursor[0] + df) % 8, (cursor[1] + dr) % 8)
+                moved = True
+        if 'I' in pr:
+            sq = self._cursor_sq(cursor, flipped)
+            if selected is None:
+                pc = game.board[sq]
+                if pc and (pc.isupper() == (game.active == 'w')):
+                    selected = (cursor, sq)
+            else:
+                frm = selected[1]
+                mvs = [m for m in game.legal() if m[0] == frm and m[1] == sq]
+                if mvs:
+                    if len(mvs) > 1 and game.board[frm].upper() == 'P':
+                        promo = [0, frm, sq]
+                    else:
+                        return cursor, None, None, chess.uci_of(mvs[0]), back, flip
+                else:
+                    selected = None
+        return cursor, selected, promo, None, back, flip
+
+    def _render_board(self, game, mycolor, cursor, selected, promo, flip, blink, names, status='started', wt=0, bt=0):
+        self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink)
+
+    # ---------- local 2-player ----------
+    def local_game(self):
+        game = chess.ChessGame()
+        names = {'w': 'White', 'b': 'Black'}
+        cursor = (4, 6)
+        selected = None
+        promo = None
+        flip = False
+        blink = True
+        blink_t = 0.0
+        dirty = True
+        while True:
+            flipped = flip or game.active == 'b'
+            cursor, selected, promo, uci, back, lflip = self._board_input(game, cursor, selected, promo, flipped)
+            if lflip:
+                flip = not flip
+                dirty = True
+            if back:
+                return
+            if uci:
+                game.push_uci(uci)
+                cursor = (4, 6) if game.active == 'w' else (3, 6)
+                out = chess.outcome(game.st)
+                dirty = True
+                if out:
+                    res = {'mate': 'MATE', 'stalemate': 'STALEMATE', 'draw50': 'DRAW 50', 'insufficient': 'DRAW'}[out[0]]
+                    if out[0] == 'mate':
+                        res = '%s WINS' % ('WHITE' if out[1] == 'w' else 'BLACK')
+                    self.status(res, ['J: menu'], wait=0)
+                    return
+            now = monotonic()
+            if now - blink_t > 0.45:
+                blink = not blink
+                blink_t = now
+                dirty = True
+            if dirty:
+                self._render_board(game, game.active, cursor, selected, promo, flip, blink, names)
+                dirty = False
+            time.sleep(0.03)
+
+    # ---------- training (puzzles) ----------
+    def puzzle(self):
+        while True:
+            self.status('TRAINING', ['loading...'], wait=0.5)
+            try:
+                st, d = net.api_json('GET', '/api/puzzle/next', token=TOKEN)
+            except Exception as e:
+                print('puzzle err', e)
+                st, d = None, None
+            if st != 200 or not d or 'puzzle' not in (d or {}):
+                self.status('PUZZLE FAIL', ['HTTP %s' % st, 'J: menu'], wait=0)
+                return
+            p = d['puzzle']
+            game = chess.ChessGame(p['fen'])
+            sol = p.get('solution') or []
+            names = {'w': 'White', 'b': 'Black'}
+            cursor = (4, 6) if game.active == 'w' else (3, 6)
+            selected = None
+            promo = None
+            flip = False
+            blink = True
+            blink_t = 0.0
+            dirty = True
+            solved = False
+            while not solved:
+                flipped = flip or game.active == 'b'
+                cursor, selected, promo, uci, back, lflip = self._board_input(game, cursor, selected, promo, flipped)
+                if lflip:
+                    flip = not flip
+                    dirty = True
+                if back:
+                    return
+                if uci:
+                    want = sol[len(game.moves)] if len(game.moves) < len(sol) else None
+                    mv = chess.parse_uci(game.st, uci)
+                    if mv and want and chess.uci_of(mv) == want:
+                        game.push_uci(uci)
+                        dirty = True
+                        # auto-play the rest of the solution
+                        while len(game.moves) < len(sol):
+                            game.push_uci(sol[len(game.moves)])
+                            self._render_board(game, game.active, cursor, None, None, flip, blink, names)
+                            time.sleep(0.4)
+                        solved = True
+                    else:
+                        self.flash('WRONG')
+                        dirty = True
+                now = monotonic()
+                if now - blink_t > 0.45:
+                    blink = not blink
+                    blink_t = now
+                    dirty = True
+                if dirty:
+                    self._render_board(game, game.active, cursor, selected, promo, flip, blink, names)
+                    dirty = False
+                time.sleep(0.03)
+            self.status('SOLVED', ['rating %s' % p.get('rating'), 'I: next  J: menu'], wait=0)
+            self.btn.clear()
+            while True:
+                pr = self.btn.pressed()
+                if 'I' in pr:
+                    break
+                if 'J' in pr:
+                    return
+                time.sleep(0.05)
+
+    # ---------- TV (poll /api/tv/{channel} PGN snapshots; board stream is our-games-only) ----------
+    def tv(self):
+        channels = ['best', 'blitz', 'bullet', 'rapid', 'classical', 'computer', 'bot']
+        while True:
+            sel = self.menu('TV', channels, footer='I watch  J back')
+            if sel is None:
+                return
+            self.tv_watch(channels[sel])
+
+    def tv_watch(self, ch):
+        last_gid = None
+        game = None
+        names = {'w': '?', 'b': '?'}
+        flip = False
+        blink = True
+        blink_t = 0.0
+        dirty = True
+        last_poll = 0.0
+        while True:
+            pr = self.btn.pressed()
+            if 'J' in pr:
+                return
+            if 'L' in pr:
+                flip = not flip
+                dirty = True
+            now = monotonic()
+            if now - last_poll > 4 or game is None:
+                last_poll = now
+                try:
+                    st, body = net.request('GET', '/api/tv/%s' % ch, token=TOKEN, accept='application/x-chess-pgn')
+                except Exception as e:
+                    print('tv err', e)
+                    st, body = None, b''
+                if st == 200 and body:
+                    games = chess.pgn_games(body.decode())
+                    if games:
+                        h, san = games[0]
+                        gid = h.get('GameId')
+                        if gid != last_gid or len(san) != (len(game.moves) if game else -1):
+                            last_gid = gid
+                            game = chess.ChessGame()
+                            for m in san:
+                                if not game.push_san(m):
+                                    break
+                            names = {'w': h.get('White', '?')[:10], 'b': h.get('Black', '?')[:10]}
+                            dirty = True
+            if now - blink_t > 0.45:
+                blink = not blink
+                blink_t = now
+                dirty = True
+            if game is not None and dirty:
+                self._render_board(game, 'w', (4, 6), None, None, flip, blink, names, status='TV')
+                dirty = False
+            time.sleep(0.05)
+
+    # ---------- my games + replay ----------
+    def my_games(self):
+        if not self.username:
+            self.status('NO USER', ['login first', 'J: menu'], wait=0)
+            return
+        self.status('MY GAMES', ['loading...'], wait=0.5)
+        try:
+            st, body = net.request('GET', '/api/games/user/%s?max=15&moves=true' % self.username,
+                                   token=TOKEN, accept='application/x-chess-pgn')
+        except Exception as e:
+            print('games err', e)
+            st, body = None, b''
+        if st != 200:
+            self.status('GAMES FAIL', ['HTTP %s' % st, 'J: menu'], wait=0)
+            return
+        games = chess.pgn_games(body.decode())
+        if not games:
+            self.status('NO GAMES', ['J: menu'], wait=0)
+            return
+        items = []
+        for h, mv in games:
+            items.append('%s-%s %s' % (h.get('White', '?')[:7], h.get('Black', '?')[:7], h.get('Result', '*')))
+        while True:
+            sel = self.menu('MY GAMES', items, footer='I replay  J back')
+            if sel is None:
+                return
+            self.replay(games[sel])
+
+    def replay(self, gm):
+        headers, san = gm
+        names = {'w': headers.get('White', 'W')[:10], 'b': headers.get('Black', 'B')[:10]}
+        idx = 0
+        flip = False
+        blink = True
+        blink_t = 0.0
+        dirty = True
+        while True:
+            pr = self.btn.pressed()
+            if 'J' in pr or 'K' in pr:
+                return
+            if 'L' in pr:
+                flip = not flip
+                dirty = True
+            if 'D' in pr or (self.btn.held('D') and self.btn.repeat('D')):
+                if idx < len(san):
+                    idx += 1
+                    dirty = True
+            if 'A' in pr or (self.btn.held('A') and self.btn.repeat('A')):
+                if idx > 0:
+                    idx -= 1
+                    dirty = True
+            if 'S' in pr:  # auto-play
+                if idx < len(san):
+                    idx = len(san)
+                    dirty = True
+            now = monotonic()
+            if now - blink_t > 0.45:
+                blink = not blink
+                blink_t = now
+                dirty = True
+            if dirty:
+                game = chess.ChessGame()
+                for m in san[:idx]:
+                    if not game.push_san(m):
+                        break
+                self._render_board(game, 'w', (4, 6), None, None, flip, blink, names,
+                                   status='%s %d/%d' % (headers.get('Result', '*'), idx, len(san)))
+                dirty = False
+            time.sleep(0.03)
+
+    # ---------- profile ----------
+    def profile(self):
+        try:
+            st, u = lichess.account(TOKEN)
+        except Exception as e:
+            print('profile err', e)
+            st, u = None, None
+        if st == 200 and u:
+            perfs = u.get('perfs') or {}
+            cnt = u.get('count') or {}
+            lines = [str(u.get('username')), 'games %s' % cnt.get('all'), 'puzzles %s' % cnt.get('puzzle')]
+            for k in ('bullet', 'blitz', 'rapid', 'classical', 'puzzle'):
+                p = perfs.get(k) or {}
+                if p and p.get('rating'):
+                    lines.append('%s %s' % (k, p.get('rating')))
+            self.status('PROFILE', lines[:9], footer='J back', wait=0)
+        else:
+            self.status('PROFILE FAIL', ['HTTP %s' % st, 'J: menu'], wait=0)
 
 
 def main():

@@ -403,6 +403,73 @@ class ChessGame:
         return ksq if chk else -1
 
 
+def pgn_moves(pgn):
+    """Extract SAN move tokens from a PGN movetext (strips headers, comments,
+    variations, NAGs, move numbers, results)."""
+    out = []
+    chars = []
+    depth = 0
+    i = 0
+    while i < len(pgn):
+        c = pgn[i]
+        if c == '{':
+            j = pgn.find('}', i)
+            i = j + 1 if j >= 0 else len(pgn)
+            continue
+        if c == '(':
+            depth += 1
+            i += 1
+            continue
+        if c == ')':
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+        if depth == 0:
+            chars.append(c)
+        i += 1
+    text = ''.join(chars)
+    lines = [l for l in text.split('\n') if not l.strip().startswith('[')]
+    text = ' '.join(lines)
+    for tok in text.split():
+        t = tok.strip()
+        if not t:
+            continue
+        if t in ('1-0', '0-1', '1/2-1/2', '*'):
+            continue
+        if t.startswith('$'):
+            continue
+        if t.rstrip('.').isdigit() and set(t) <= set('0123456789.'):
+            continue
+        if t.endswith('...') or t.endswith('..'):
+            t = t.rstrip('.')
+        if t:
+            out.append(t)
+    return out
+
+
+def pgn_games(pgn_text):
+    """Split a multi-game PGN export into (headers dict, san moves list) per game."""
+    games = []
+    chunks = pgn_text.split('[Event ')
+    for ch in chunks[1:]:
+        headers = {}
+        movetext = ''
+        body = '[Event ' + ch
+        lines = body.split('\n')
+        i = 0
+        while i < len(lines) and lines[i].strip().startswith('['):
+            ln = lines[i].strip()
+            try:
+                k, v = ln[1:-1].split(' ', 1)
+                headers[k] = v.strip('"')
+            except Exception:
+                pass
+            i += 1
+        movetext = '\n'.join(lines[i:])
+        games.append((headers, pgn_moves(movetext)))
+    return games
+
+
 def perft(st, d):
     if d == 0:
         return 1
