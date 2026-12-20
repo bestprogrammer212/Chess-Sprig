@@ -69,7 +69,7 @@ def main():
     ser = None
     for i in range(30):
         try:
-            ser = serial.Serial(PORT, 115200, timeout=1, write_timeout=10)
+            ser = serial.Serial(PORT, 115200, timeout=1, write_timeout=30)
             break
         except Exception as e:
             print('open retry', i, e, flush=True)
@@ -98,34 +98,23 @@ def main():
         ser.write(b'\r\n' + line.encode() + b'\r\n')
         read_until(b'>>>', timeout)
 
-    time.sleep(0.5)
-    ser.write(b'\x03')          # Ctrl-C: interrupt any running code
-    time.sleep(3.0)
-    send_line('', 8)
-
-    def repl_write(name, content):
-        b64 = base64.b64encode(content.encode()).decode()
-        send_line("f=open(%r,'w');f.close()" % name, 8)
-        for i in range(0, len(b64), 120):
-            send_line("import ubinascii;f=open(%r,'a');f.write(ubinascii.a2b_base64(%r));f.close()"
-                      % (name, b64[i:i + 120]))
-        send_line("import gc;gc.collect()", 8)
-        print('  wrote %-14s %5d bytes' % (name, len(content)), flush=True)
-
-    def dev_hash(f):
-        # stream the file in small chunks: a single big read() can MemoryError on a
-        # fragmented heap while the app is running
-        ser.write(("\r\nimport uhashlib,ubinascii\r\n"
-                   "h=uhashlib.sha256();_f=open(%r,'rb')\r\n"
-                   "b=_f.read(512)\r\n"
-                   "while b:\r\n"
-                   " h.update(b);b=_f.read(512)\r\n"
-                   "_f.close()\r\n"
-                   "print('HASH',%r,ubinascii.hexlify(h.digest()).decode()[:32])\r\n"
-                   "\r\n" % (f, f)).encode())  # trailing blank line closes the while block
+    def paste_exec(lines, timeout=30):
+        """Execute a list of code lines as ONE paste-mode block (Ctrl-E ... Ctrl-D).
+        Paste mode has no per-line 256B editor limit and no prompt races.
+        The payload is written in small paced chunks (the RP2040 USB RX buffer is
+        tiny - one huge write stalls and hits the write timeout)."""
+        ser.write(b'\x05')          # Ctrl-E: paste mode
+        time.sleep(0.3)
+        ser.read(ser.in_waiting or 1)
+        data = ('\r\n'.join(lines) + '\r\n').encode()
+        for i in range(0, len(data), 1024):
+            ser.write(data[i:i + 1024])
+            time.sleep(0.03)
+        time.sleep(0.3)
+        ser.write(b'\x04')          # Ctrl-D: execute the block
         buf = b''
         t0 = time.time()
-        while time.time() - t0 < 15:
+        while time.time() - t0 < timeout:
             try:
                 b = ser.read(ser.in_waiting or 1)
             except Exception:
@@ -133,11 +122,56 @@ def main():
                 continue
             if b:
                 buf += b
-                m = re.search(rb'HASH ' + re.escape(f.encode()) + rb' ([0-9a-f]+)', buf)
-                if m:
-                    return m.group(1).decode()
+                if buf.rstrip().endswith(b'>>>'):
+                    return buf
             time.sleep(0.05)
-        return None
+        raise RuntimeError('paste_exec timeout; got %r' % buf[-200:])
+
+    time.sleep(0.5)
+    ser.write(b'\x03')          # Ctrl-C: interrupt any running code
+    time.sleep(3.0)
+    # Get the REPL to answer with a clean '>>>' prompt. The app may be busy booting
+    # (wifi etc. swallows a Ctrl-C), so keep interrupting until it does.
+    got_prompt = False
+    for _ in range(20):
+        ser.write(b'\x03')          # Ctrl-C
+        time.sleep(0.6)
+        ser.write(b'\r\npass\r\n')  # also clears any stuck continuation/paste block
+        try:
+            read_until(b'>>>', 3)
+            got_prompt = True
+            break
+        except Exception:
+            continue
+    if not got_prompt:
+        raise RuntimeError('could not reach REPL prompt')
+    send_line('', 8)
+
+    def repl_write(name, content):
+        b64 = base64.b64encode(content.encode()).decode()
+        # one small paste block per chunk: paste mode has no 256B line limit, but the
+        # paste buffer is small - a single huge block can stall/overflow it
+        paste_exec(["import ubinascii", "f=open(%r,'w');f.close()" % name], 10)
+        for i in range(0, len(b64), 1500):
+            paste_exec(["f=open(%r,'a');f.write(ubinascii.a2b_base64(%r));f.close()"
+                        % (name, b64[i:i + 1500])], 10)
+        paste_exec(["import gc;gc.collect()",
+                    "print('WROTE %s', len(open(%r,'rb').read()))" % (name, name)], 15)
+        print('  wrote %-14s %5d bytes' % (name, len(content)), flush=True)
+
+    def dev_hash(f):
+        # stream the file in small chunks (a single big read() can MemoryError on a
+        # fragmented heap while the app is running) - sent as one paste block
+        buf = paste_exec(["import uhashlib,ubinascii",
+                          "h=uhashlib.sha256();_f=open(%r,'rb')" % f,
+                          "b=_f.read(512)",
+                          "while b:",
+                          " h.update(b);b=_f.read(512)",
+                          "_f.close()",
+                          "print('HASH',%r,ubinascii.hexlify(h.digest()).decode()[:32])" % f],
+                         timeout=20)
+        m = re.search(rb'HASH ' + re.escape(f.encode()) + rb' ([0-9a-f]+)', buf)
+        return m.group(1).decode() if m else None
 
     print('uploading', len(FILES), 'files ...', flush=True)
     for f in FILES:
