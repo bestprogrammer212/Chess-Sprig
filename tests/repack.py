@@ -57,6 +57,17 @@ def main():
     with open(OUT, 'w') as f:
         f.write('\n'.join(payload) + '\n')
     print('wrote %s: %d chunks, %d bytes' % (OUT, len(payload), os.path.getsize(OUT)))
+    extra_src = os.path.join(ROOT, 'extra_src.py')
+    if os.path.exists(extra_src):
+        with open(extra_src) as f:
+            esrc = f.read()
+        echunks = split_source(esrc)
+        assert '\n'.join(echunks) == esrc, 'extra chunk roundtrip failed'
+        epayload = [base64.a85encode(zlib.compress(c.encode(), 8)).decode() for c in echunks]
+        eout = os.path.join(ROOT, 'extra.a85')
+        with open(eout, 'w') as f:
+            f.write('\n'.join(epayload) + '\n')
+        print('wrote %s: %d chunks, %d bytes' % (eout, len(epayload), os.path.getsize(eout)))
 
 
 if __name__ == '__main__':

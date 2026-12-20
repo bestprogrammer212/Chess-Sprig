@@ -39,6 +39,15 @@ def load_payload(name='payload'):
             src = zlib.decompress(base64.a85decode(line))
             code = compile(src, '<chunk%d>' % i, 'exec')
             exec(code, ns)
+    extra = os.path.join(ROOT, 'extra.a85')
+    if os.path.exists(extra):
+        with open(extra, 'r') as f:
+            for i, line in enumerate(f):
+                line = line.strip()
+                if not line:
+                    continue
+                src = zlib.decompress(base64.a85decode(line))
+                exec(compile(src, '<extra%d>' % i, 'exec'), ns)
     return ns
 
 
@@ -48,4 +57,8 @@ def load_source(name='main_src'):
     ns = {'__name__': name, '__file__': os.path.join(ROOT, 'main_src.py')}
     with open(os.path.join(ROOT, 'main_src.py'), 'r') as f:
         exec(compile(f.read(), ns['__file__'], 'exec'), ns)
+    extra = os.path.join(ROOT, 'extra_src.py')
+    if os.path.exists(extra):
+        with open(extra, 'r') as f:
+            exec(compile(f.read(), extra, 'exec'), ns)
     return ns
