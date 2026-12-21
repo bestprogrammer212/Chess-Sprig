@@ -190,7 +190,7 @@ def main():
     clock = [0.0]
 
     def fake_monotonic():
-        clock[0] += 3.0   # poll interval is 2.5s -> poll every iteration
+        clock[0] += 9.0   # poll interval up to 8s -> poll every iteration
         return clock[0]
 
     mp_app.monotonic = fake_monotonic

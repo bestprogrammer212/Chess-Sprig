@@ -370,6 +370,7 @@ class App:
         last_poll = 0.0
         poll_err = 0
         seen_game = False
+        miss = 0
         color_seen = False
         dots_key = None
         dots = {}
@@ -377,10 +378,15 @@ class App:
         while True:
             now = monotonic()
             # ---- poll game state ----
-            if now - last_poll > 2.5:
+            # Poll FAST only while the opponent is to move (we must hear their move);
+            # while it is OUR turn, poll rarely - each poll is a full TLS handshake
+            # (~1-2 s on the Pico) that blocks input and rendering.
+            opp_turn = mycolor is not None and game.active != mycolor
+            interval = 1.5 if opp_turn else 8.0
+            if now - last_poll > interval:
                 last_poll = now
                 try:
-                    st, obj = net.api_json('GET', '/api/account/playing', token=TOKEN)
+                    st, obj = net.api_json('GET', '/api/account/playing', token=TOKEN, timeout=12)
                     poll_err = 0
                 except Exception as e:
                     print('poll err', e)
@@ -395,6 +401,7 @@ class App:
                     entries = [g for g in (obj.get('nowPlaying') or []) if g.get('gameId') == gid]
                     if entries:
                         seen_game = True
+                        miss = 0
                         g = entries[0]
                         fen = g.get('fen') or ''
                         if fen and fen != last_fen:
@@ -435,9 +442,12 @@ class App:
                             else:
                                 btime = secs * 1000
                     elif seen_game:
-                        # game left nowPlaying -> it ended
-                        status = 'finished'
-                        dirty = True
+                        # game missing from nowPlaying: only end after several
+                        # consecutive misses (a single 200 can be partial/rate-limited)
+                        miss += 1
+                        if miss >= 3:
+                            status = 'finished'
+                            dirty = True
             # ---- game over? ----
             if status not in ('started', 'created', None):
                 if status == 'finished':
