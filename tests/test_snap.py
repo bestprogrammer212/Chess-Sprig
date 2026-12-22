@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the snap-in cursor (_snap_target) and the menu scroll window.
-Runs micropython/app.py on CPython with stubbed hardware (same stubs as sim_game).
+Runs app.py on CPython with stubbed hardware (same stubs as sim_game).
 Run: python3 -m unittest tests.test_snap  (or discover)
 """
 import os
@@ -9,8 +9,8 @@ import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MP = os.path.join(HERE, '..', 'micropython')
-sys.path.insert(0, MP)
+ROOT = os.path.normpath(os.path.join(HERE, '..'))
+sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 
 import sim_game as S  # installs machine/network stubs, defines Pump, FakeButtons

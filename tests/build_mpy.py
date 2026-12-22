@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MP = os.path.join(HERE, '..', 'micropython')
+MP = os.path.normpath(os.path.join(HERE, '..'))
 MODULES = ['app', 'chess', 'net', 'lichess', 'buttons', 'wifi_con', 'font5x7', 'tutil']
 
 

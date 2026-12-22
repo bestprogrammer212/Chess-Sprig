@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate micropython/font5x7.py from Adafruit GFX glcdfont.c (classic 5x7 font).
+"""Generate font5x7.py from Adafruit GFX glcdfont.c (classic 5x7 font).
 
 Usage:  python3 tests/gen_font.py [path-to-glcdfont.c]
 Default input: tests/glcdfont.c (Adafruit-GFX-Library @1.11.9, MIT license).
@@ -11,7 +11,7 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'glcdfont.c')
-DST = os.path.join(HERE, '..', 'micropython', 'font5x7.py')
+DST = os.path.join(HERE, '..', 'font5x7.py')
 
 
 def main():

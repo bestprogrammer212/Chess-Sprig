@@ -1,4 +1,4 @@
-micropython/config.py
-micropython/*.mpy
+config.py
+*.mpy
 build/
 __pycache__/
