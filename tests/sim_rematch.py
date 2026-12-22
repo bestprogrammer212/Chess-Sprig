@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless integration test: runs micropython/app.py on CPython with stubbed
+"""Headless integration test: runs app.py on CPython with stubbed
 machine/network and a scripted Lichess NDJSON stream + button presses.
 
 Simulates: gameFull (we are black 'tester'), opponent plays e2e4, we answer
@@ -14,8 +14,8 @@ import sys
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MP = os.path.join(HERE, '..', 'micropython')
-sys.path.insert(0, MP)
+ROOT = os.path.normpath(os.path.join(HERE, '..'))
+sys.path.insert(0, ROOT)
 
 
 # ---- stub machine / network so display.py, buttons.py, wifi_con.py import ----

@@ -1,10 +1,12 @@
-# Sprig Lichess Client
+# Sprig Lichess Client (MicroPython)
 
-A single-file, standalone CircuitPython program that turns a [Hack Club Sprig](https://sprig.hackclub.com/) handheld
-(Raspberry Pi Pico W, RP2040 + CYW43439) into a Lichess terminal: play live games, solve puzzles,
-watch TV, replay your games, look up openings and cloud evals — all on the 160x128 display.
+A standalone **MicroPython** program that turns a [Hack Club Sprig](https://sprig.hackclub.com/)
+handheld (Raspberry Pi Pico W, RP2040 + CYW43439) into a Lichess terminal: play live games,
+solve puzzles, watch TV, replay your games, look up openings, cloud evals and players — all on
+the 160x128 display.
 
-Everything lives in **`code.py`** (tiny streaming loader) + **`payload.a85`** (the packed program). No launcher, no `apps/` package, no SD card.
+All code runs from plain `.py` files on the Pico flash. No external libraries, no packed
+payload and no USB drive are needed.
 
 ## Hardware
 
@@ -12,174 +14,186 @@ Everything lives in **`code.py`** (tiny streaming loader) + **`payload.a85`** (t
 |---|---|
 | ST7735R 160x128 display (SPI0) | SCK GP18, MOSI GP19, MISO GP16, CS GP20, DC GP22, RST GP26, backlight GP17 (active high) |
 | Buttons (active-low, pull-up) | W=GP5, A=GP6, S=GP7, D=GP8, I=GP12, J=GP13, K=GP14, L=GP15 |
-| MAX98357A I2S audio (optional) | DATA GP9, BCLK GP10, LRCLK GP11 |
 
-If the firmware exposes `board.DISPLAY`, it is used directly; otherwise the display is
-initialized manually from the pins above.
+## Files
+
+Copy these files to the root of the Pico W:
+
+| File | Purpose |
+|---|---|
+| `main.py` | Entry point; shows a red error screen on a fatal error |
+| `app.py` | UI and game flow (menu, seek, live game, local play, puzzles, TV, games, profile, search, openings, eval, challenges) |
+| `chess.py` | Pure-Python chess engine (legal moves, FEN, SAN/UCI, PGN, outcomes) |
+| `net.py` | Small HTTPS client (socket + ssl, DNS cache in `/dnscache`, TLS retry) |
+| `lichess.py` | Lichess Board API helpers (`/api/board/...`, token scope `board:play`) |
+| `display.py` | ST7735R driver (160x128, 4bpp framebuffer, 5x7 font, render thread) |
+| `buttons.py` | 8 buttons (WASD + IJKL, active-low, IRQ edges) |
+| `wifi_con.py` | WiFi connect (credentials from `config.py` or `/wifi.json`) |
+| `font5x7.py` | 5x7 font (generated from Adafruit GFX glcdfont, MIT) |
+| `tutil.py` | Time helpers (`monotonic` via `ticks_ms`) |
+| `config.py` | **Your token + WiFi** — create it from `config_template.py`, not committed |
 
 ## Setup
 
-### 1. Install CircuitPython on the Pico W
+### 1. Flash MicroPython (once)
 
-Download the **Raspberry Pi Pico W** UF2 from <https://circuitpython.org/board/raspberry_pi_pico_w/>
-(release 9.x or 10.x recommended; 8.x also works via a fallback). Put the Sprig into bootloader mode
-(hold BOOTSEL while plugging in USB), then drag the UF2 onto the `RPI-RP2` drive. A `CIRCUITPY` drive appears.
+1. Connect the Sprig by USB while holding **BOOTSEL** → a drive named `RPI-RP2` appears.
+2. Copy the **Raspberry Pi Pico W** UF2 from <https://micropython.org/download/RPI_PICO_W/>
+   to `RPI-R2P`. The Pico reboots into MicroPython.
 
-### 2. Install the libraries
+> Mainline MicroPython has no USB drive. You upload files over the serial REPL with the
+> script below, Thonny or mpremote.
 
-Only two external libraries are required (`adafruit_st7735r`, `adafruit_display_text`).
-All other modules used are part of the firmware.
+### 2. Upload the code
 
-With [circup](https://github.com/adafruit/circup) (recommended, resolves dependencies automatically):
-
-```cmd
-pip install circup
-circup install adafruit_st7735r adafruit_display_text
-```
-
-(run `circup` with the Sprig plugged in and `CIRCUITPY` mounted; it installs into `CIRCUITPY/lib`)
-
-Manually, without circup: download the matching library bundle from
-<https://circuitpython.org/libraries> (e.g. `adafruit-circuitpython-bundle-10.x-mpy.zip`) and copy these
-files into `CIRCUITPY/lib/`:
-
-```
-adafruit_st7735r.mpy
-adafruit_display_text.mpy
-adafruit_bitmap_font.mpy   (dependency of display_text)
-adafruit_bus_device.mpy    (dependency, harmless if unused)
-```
-
-### 3. Copy the program and set your token
+**Option A — script (recommended):**
 
 ```cmd
-copy code.py and payload.a85 E:\   (or /Volumes/CIRCUITPY/ on macOS/Linux)
+pip install pyserial
+set MP_TOKEN=lip_...
+set MP_WIFI_SSID=YourWiFiSSID
+set MP_WIFI_PW=YourWiFiPassword
+python tests\upload_mp.py COM8
 ```
 
-Open `code.py` in an editor and paste your **Lichess Personal Access Token** into the plain
-`TOKEN = '...'` line near the top of the file:
+The uploader writes `config.py` with your token and WiFi data, uploads all files to the Pico,
+checks the SHA-256 hash of every file on the device and resets the board. Set all three
+variables before you run it; missing values stay as placeholders in `config.py`.
+(Use `export` instead of `set` on macOS/Linux.)
 
-```python
-TOKEN = 'lip_...'   # create at https://lichess.org/account/oauth/token (scope: board:play)
+**Option B — Thonny:** set the interpreter (bottom right) to *MicroPython (Raspberry Pi Pico)*,
+save all files listed above to the Pico, then create `config.py` from `config_template.py`
+and fill in your values.
+
+**Option C — mpremote:**
+
+```cmd
+mpremote cp main.py app.py chess.py net.py lichess.py display.py buttons.py wifi_con.py font5x7.py tutil.py :
+mpremote cp config_template.py :config.py
+mpremote edit :config.py
+mpremote reset
 ```
 
-> The program is *packed* into `payload.a85` (one zlib+a85 chunk per line) and streamed line by
-> line by the small `code.py` loader, so the payload is never fully in RAM. To edit the
-> program, use the unpack/repack one-liners in the header comment of `code.py` — do not edit
-> `payload.a85` directly. The `zlib` module is included in standard Pico W CircuitPython builds.
+If `mpremote edit` does not open an editor, set the `EDITOR` environment variable or edit
+`config.py` with Thonny.
 
-`board:play` is required to play games; read-only features (puzzles, TV, profile, …) work with any token.
-The token is never printed or logged.
+### 3. Token and WiFi
 
-### 4. Boot and configure WiFi
-
-Reset the board. On first boot (no `/wifi.json` on the flash) a WiFi config screen appears:
-
-- **A/D** = character -1/+1, **W/S** = -10/+10 (in the charset row)
-- **I** = type character, **J** = delete, **K** = save field / write `/wifi.json`
-
-Enter SSID, then password (empty = open network), and the credentials are stored in `/wifi.json`.
-You can re-run this any time via **WiFi setup** in the main menu.
+- Create a token at <https://lichess.org/account/oauth/token> with scope **`board:play`**.
+- Put `TOKEN`, `WIFI_SSID` and `WIFI_PASSWORD` into `config.py`:
+  ```python
+  TOKEN = 'lip_...'
+  WIFI_SSID = 'YourWiFiSSID'
+  WIFI_PASSWORD = 'YourWiFiPassword'
+  ```
+  Alternatively, store only the token in `/token.txt`.
+- `config.py` is git-ignored. Never commit your token.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| W/A/S/D | move cursor (auto-repeat when held) |
-| I | select piece / place move / confirm |
-| J | deselect / back / cancel |
-| K | action menu (in game: resign, draw, takeback, claim victory, flip, opening, eval) |
-| hold L 1 s | back / quit |
+| W / S | Menu: choose item; info screen: scroll |
+| I | Menu: select; info screen: close; board: select piece / place move / confirm |
+| J | Deselect / back / cancel / leave game; info screen: close |
+| K | In game: options (resign / abort, draw offer, back); local game and replay: options (cloud eval, opening explorer, flip); text entry: ok |
+| L | Flip board; text entry: cancel |
+| W A S D | Move cursor (auto-repeat when held; snaps from piece to piece / legal target) |
+| A / D (or W / S) | Promotion picker: choose piece |
+| A / D | VS BOT menu: change Stockfish level (1–8) |
+| A / D, S | Replay: previous move, next move, play to end |
+| A / D, W / S | Text entry: move character cursor -1/+1, -10/+10 |
+| I, J, K, L | Text entry: type character, delete, ok, cancel |
 
 ## Features
 
-- **Play** — rapid/classical seeks (10+0, 10+5, 15+10, 30+0, 30+20), direct challenges, event lobby
-  (accept/decline incoming challenges), ongoing games. Moves are validated locally before sending.
-- **Puzzles** — daily puzzle and random next puzzle; attempts checked locally and reported to the API.
-- **Watch TV** — live games per channel via the public game stream, auto-advances when a game ends.
-- **My games** — last 30 games as a list, full board replay (I = next move, J = previous).
-- **Profile / Player search** — ratings per speed, game counts; username autocomplete.
-- **Openings** — masters + lichess opening explorer for any UCI move sequence.
-- **Cloud eval** — `/api/cloud-eval` (multiPv=3) from any position in a game/replay.
-
-Live games show both clocks (only the active clock ticks locally, red under 10 s), player names,
-last move, chat/gone notifications, draw & takeback offers, and the result with a jingle.
-Streams reconnect automatically with backoff (1 s → 30 s); non-stream requests are rate-limited
-to 1 request/second.
-
-## Chess engine
-
-Built in, pure Python (~300 lines): FEN parse/serialize, full legal move generation (check, pins,
-castling, en passant, promotion), UCI and SAN. Verified against standard perft suites
-(startpos depth 4 = 197281, Kiwipete depth 3 = 97862, …).
+- **Local 2P** — two players on one Sprig, with promotion picker and flip. `K` opens cloud eval,
+  opening explorer and flip.
+- **Online** — Bullet/Blitz (1+0, 3+0, 3+2, 5+0) against the Stockfish bot (level 1–8, rematch
+  with `I` on the result screen); Rapid/Classical (10+0, 15+10, 30+0) as lobby seeks against
+  humans. Cancel a seek with `J`. Moves are validated locally before sending.
+- **Challenge player** — challenge a Lichess user to 10+0; `J` cancels. **Lobby (events)**
+  accepts or declines incoming challenges. **Ongoing games** resumes a running game.
+- **Training** — solve the daily puzzle or the next Lichess puzzle; the rest of the solution
+  plays out automatically.
+- **TV** — watch live games per channel (`best`, `blitz`, `bullet`, `rapid`, `classical`,
+  `computer`, `bot`) via PGN polling.
+- **My games** — last 15 games as a list, full board replay (`A` back, `D` forward, `S` to end;
+  `K` opens cloud eval, opening explorer and flip).
+- **Profile** — ratings and game counts for your account.
+- **Search player** — username autocomplete and a profile with ratings, W/D/L and play time.
+- **Openings** — masters and Lichess opening explorer for a UCI move sequence (also available
+  in local games and replays via `K`).
+- **Cloud eval** — `/api/cloud-eval` (multiPv=3) from local games and replays via `K`.
+- **Live game** — board, clocks (active clock ticks locally), player names, last-move
+  highlight, check marker, legal-move dots, promotion picker, draw offer, resign/abort,
+  leave confirmation.
+- **WiFi** — automatic reconnect in menu and game loop.
+- **Performance** — 250 MHz overclock, display flush on core 1 (`_thread`), `framebuf` C
+  drawing, `@micropython.viper` 4bpp→RGB565 conversion, IRQ button edges, native move
+  generation, DNS-over-UDP fallback with cache, TLS retry with backoff.
 
 ## Development
 
-`main_src.py` is the editable source; `payload.a85` is the packed program that `code.py` streams on
-the device. After editing `main_src.py`, repack on your PC (never on the Sprig — it has no base64):
+`main.py` is the entry point. Big modules can be compiled to `.mpy` with
+[`mpy-cross`](https://pypi.org/project/mpy-cross/) to keep the heap compact:
 
 ```sh
-python3 tests/repack.py
+pip install mpy-cross==1.29.0.post2   # 1.29.x must match the firmware version
+python3 tests/build_mpy.py
 ```
 
-A PC test suite lives in `tests/` (CPython only, never on the Sprig):
+To upload the compiled modules instead of the `.py` sources, pass the file list to the uploader:
+
+```cmd
+set MP_FILES=main.py,app.mpy,chess.mpy,net.mpy,lichess.mpy,display.py,buttons.mpy,wifi_con.mpy,font5x7.mpy,tutil.mpy,config.py
+python tests\upload_mp.py COM8
+```
+
+Remove old `.py` copies of compiled modules from the Pico so the firmware loads the version
+you expect.
+
+PC tests run on CPython (never on the Pico):
 
 ```sh
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v   # engine, net, app clock, snap cursor, features
+python3 tests/sim_game.py                  # headless full online game
+python3 tests/sim_local.py                 # headless local 2P game
+python3 tests/sim_miss.py                  # game-over after 3 missing polls
+python3 tests/sim_rematch.py               # bot game rematch flow
+python3 tests/gen_font.py                  # regenerate font5x7.py
 ```
 
-It unpacks `payload.a85` exactly the way `code.py` does, checks that it matches `main_src.py`, and
-covers the chess engine (perft, FEN/SAN/UCI/PGN, outcomes), the HTTP body reader (chunked /
-Content-Length / until-close, including split `recv()` calls), NDJSON, query encoding, Lichess
-`gameFull`/`gameState` handling, input, board rendering and the promotion dialog.
+The test suite imports the MicroPython modules from the repo root with stubbed
+`machine`/`network` modules (`tests/sim_game.py`) and stubbed `socket`/`ssl` modules.
+
+## Notes on the Lichess Board API
+
+- `POST /api/board/seek` returns `200` with an **empty body**. The game id is read afterwards
+  from `GET /api/account/playing` (`nowPlaying[0].gameId`).
+- `time` is in **minutes**. Board seeks need `time*60 + 40*increment >= 480` (minimum 8+0), so
+  faster time controls are played against the bot via `/api/challenge/ai`.
+- The long-lived NDJSON game stream often stalls on the Pico, so online games poll
+  `GET /api/account/playing` every 1.5 s (opponent's turn) or 8 s (own turn).
+- Puzzles: `GET /api/puzzle/daily` and `GET /api/puzzle/next`. The old `/api/puzzle/attempt`
+  endpoint is not in the current API, so puzzles are checked locally.
+- Openings: the explorer runs on `explorer.lichess.org` (`/masters`, `/lichess`) and takes a
+  comma-separated `play` list of UCI moves.
+- Challenges: `POST /api/challenge/{username}` returns the challenge id. Once accepted, the
+  game id is the same. Unaccepted realtime challenges expire after 20 s. Incoming challenges
+  arrive on the event stream (`GET /api/stream/event`).
+- Lichess occasionally resets TLS connections (rate limit), so `net.tls_connect` retries with
+  backoff.
 
 ## Troubleshooting
 
-- **`MemoryError` via `%Run` in the web editor** → use USB instead: copy `code.py` onto the
-  `CIRCUITPY` drive and reset the board. `%Run -c $EDITOR_CONTENT` keeps the pasted source in RAM
-  *twice* (paste buffer + compile), which does not fit next to the app on the Sprig's web-workflow
-  firmware. Booting `code.py` from flash needs no paste buffer and works reliably.
-  (Measured on the rp2040js CircuitPython emulator: a standard Pico build has **209344 bytes** free
-  heap at the REPL; the packed `code.py` peaks at ~108 KB even with the paste buffer, and much less
-  when autorun from flash.) Check your free RAM in the REPL with `import gc; print(gc.mem_free())`.
-  The packed loader streams `payload.a85` line by line (one zlib+a85 chunk per line), so no single
-  allocation is large. Runtime footprint is kept small via a 160x128 16-color bitmap and byte-packed
-  sprites. Requires the `zlib` module (standard in Pico W builds).
-- **`NOT ENOUGH RAM for the display bitmap`** → the 10 KB display bitmap and the 8 KB HTTP body
-  buffer are both live at boot. `init_display()` first tries to keep the body buffer; if the
-  bitmap allocation fails it drops the buffer, takes the bitmap, then rebuilds the buffer
-  immediately while the heap is still compact. `main()` allocates the body buffer right after
-  `init_display()` and before WiFi, because the WiFi/TLS handshake fragments the heap so badly
-  that a fresh multi-KB allocation fails even with ~65 KB free. If it still happens, free RAM by
-  booting from flash (see above).
-- **`net: socket/TLS MemoryError`, login fails** → the TLS handshake needs a large contiguous
-  block that a fragmented heap cannot provide. The body buffer is kept to 8 KB and allocated
-  before WiFi so the handshake has room, and `_open_socket()` retries with `gc.collect()`.
-  If it still fails, free RAM by booting from flash (see above).
-- **"Check token!"** at boot → the token is missing/invalid or has no `board:play` scope.
-- **WiFi fails** → press **K** on the failure screen to re-enter credentials.
-- **Uploading files**: copy `code.py` + `payload.a85` with Explorer/`copy` (or PowerShell with
-  `UTF8Encoding($false)`) — **never with a UTF-8 BOM** (`[System.Text.Encoding]::UTF8` in Windows
-  PowerShell 5.1 adds one, and CircuitPython dies with `NameError: name '﻿'` on line 1).
-  After saving files over USB, reset the board (the auto-reload soft reset can leave the WiFi radio
-  in a state where the first connect attempt fails with "Unknown failure 1"; the retry loop with
-  radio reset recovers it).
-- **TLS `CERT_VERIFY_FAILED` on login** → the RTC was wrong (NTP over UDP/123 is often blocked;
-  the code falls back to the HTTP `Date:` header over TCP/80). Certificates have a `notBefore`, so a
-  stale clock breaks verification.
-- Errors are shown on the display and printed to the REPL (`print()` over USB serial) — the program
-  does not hard-crash.
-- The SD card is intentionally unused (SPI0 is shared with the display).
-
----
-
-## MicroPython edition (full rewrite)
-
-If CircuitPython's RAM is still too tight (TLS `MemoryError`), use the **mainline
-MicroPython** rewrite in [`micropython/`](micropython/README.md): flash the Pico W
-UF2 from <https://micropython.org/download/RPI_PICO_W/>, upload the files with
-`python tests/upload_mp.py COM8 D:` (or Thonny), put your token + WiFi into
-`config.py`. MicroPython leaves ~160-215 KB heap free on the Pico W, so the TLS
-handshake has room; the app itself uses ~15 KB (4bpp framebuffer). PC tests:
-`python -m unittest discover -s tests` and a headless full-game simulation with
-`python tests/sim_game.py`.
+- **Red `BOOT FAILED` / `FATAL` screen** — read the serial output (115200 baud, e.g. Thonny or
+  `mpremote repl`) for the traceback.
+- **`NO WIFI`** — check `WIFI_SSID` / `WIFI_PASSWORD` in `config.py`.
+- **`LOGIN FAIL`** — check the token and that it has the `board:play` scope.
+- **TLS `MemoryError` / `ENOMEM`** — compile the big modules with `tests/build_mpy.py` and
+  upload the `.mpy` files; free heap is shown in the menu footer.
+- **`LOBBY FAIL` / `LOBBY ERR`** — the event stream could not be opened or was closed. Use
+  **Challenge player**, **Ongoing games** or a normal seek instead.
+- **Display rotated or mirrored** — switch `MADCTL` in `display.py` between `0x60` and `0xA0`.
+- **`Upload failed/hash mismatch`** — close Thonny (it holds the serial port) and retry.
