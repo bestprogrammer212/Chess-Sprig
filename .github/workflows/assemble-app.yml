@@ -13,6 +13,14 @@ jobs:
       - name: Assemble app.py
         run: |
           if [ ! -f _tmp_app/done ]; then echo waiting; exit 0; fi
+          python3 - <<'PY'
+          p = '_tmp_app/part1'
+          s = open(p).read()
+          bad = "d.textc(title[:13], 8, D.W // 2 - 6 * len(title[:13]), D.ACCENT, scale=2) if False else d.textc(title[:13], 8, D.ACCENT, scale=2)"
+          good = "d.textc(title[:13], 8, D.ACCENT, scale=2)"
+          assert bad in s, 'expected chunk1 typo not found'
+          open(p, 'w').write(s.replace(bad, good))
+          PY
           cat _tmp_app/part1 _tmp_app/part2 _tmp_app/part3 _tmp_app/part4 > app.py
           rm -rf _tmp_app .github/workflows/assemble-app.yml
           git config user.name "Energie212"
