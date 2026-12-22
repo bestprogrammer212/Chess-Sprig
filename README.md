@@ -39,7 +39,7 @@ Copy these files to the root of the Pico W:
 
 1. Connect the Sprig by USB while holding **BOOTSEL** → a drive named `RPI-RP2` appears.
 2. Copy the **Raspberry Pi Pico W** UF2 from <https://micropython.org/download/RPI_PICO_W/>
-   to `RPI-R2P`. The Pico reboots into MicroPython.
+   to `RPI-RP2`. The Pico reboots into MicroPython.
 
 > Mainline MicroPython has no USB drive. You upload files over the serial REPL with the
 > script below, Thonny or mpremote.
