@@ -1,9 +1,9 @@
-"""Tests for micropython/chess.py (pure-Python engine) on CPython."""
+"""Tests for chess.py (pure-Python engine) on CPython."""
 import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'micropython'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import chess  # noqa: E402
 
 

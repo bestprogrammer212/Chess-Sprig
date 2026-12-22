@@ -1,4 +1,4 @@
-"""Tests for micropython/net.py on CPython with stubbed socket/ssl modules."""
+"""Tests for net.py on CPython with stubbed socket/ssl modules."""
 import importlib.util
 import os
 import sys
@@ -6,7 +6,7 @@ import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MP = os.path.join(HERE, '..', 'micropython')
+ROOT = os.path.normpath(os.path.join(HERE, '..'))
 
 
 class FakeSock:
@@ -52,7 +52,7 @@ class FakeSock:
 
 
 def load_net(sock_factory):
-    """Import micropython/net.py fresh with stub socket/ssl; returns (net, last_sock)."""
+    """Import net.py fresh with stub socket/ssl; returns (net, last_sock)."""
     fake_socket = types.ModuleType('socket')
     fake_socket.getaddrinfo = lambda h, p: [(2, 1, 0, '', ('93.184.216.34', p))]
     holder = {}
@@ -81,7 +81,7 @@ def load_net(sock_factory):
     sys.modules['socket'] = fake_socket
     sys.modules['ssl'] = fake_ssl
     try:
-        spec = importlib.util.spec_from_file_location('mp_net', os.path.join(MP, 'net.py'))
+        spec = importlib.util.spec_from_file_location('mp_net', os.path.join(ROOT, 'net.py'))
         net = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(net)
     finally:
@@ -156,6 +156,25 @@ class MpNetTests(unittest.TestCase):
         # Puffer muss geleert sein: kein Leak, keine id-Reuse-Kollision nach Reconnect
         self.assertNotIn(id(ss), net._stream_bufs)
         self.assertEqual(net._stream_bufs, {})
+
+    def test_api_json_custom_host(self):
+        resp = b'HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n{}'
+        net, holder = load_net(lambda: FakeSock(resp))
+        status, obj = net.api_json('GET', '/masters?moves=8', host='explorer.lichess.org')
+        self.assertEqual(status, 200)
+        self.assertEqual(obj, {})
+        req = bytes(holder['sock'].written).decode()
+        self.assertIn('Host: explorer.lichess.org', req)
+
+    def test_close_stream_clears_buffer(self):
+        net, _ = load_net(lambda: FakeSock(b''))
+        ss = FakeSock(b'')
+        raw = FakeSock(b'')
+        net._stream_bufs[id(ss)] = b'{"type":"gameStart"'
+        net.close_stream(ss, raw)
+        self.assertNotIn(id(ss), net._stream_bufs)
+        self.assertTrue(ss.closed)
+        self.assertTrue(raw.closed)
 
 
 if __name__ == '__main__':
