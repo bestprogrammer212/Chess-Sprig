@@ -104,6 +104,11 @@ def _moves_summary(moves, limit, prefix):
     return out
 
 
+def _same_pos(fen1, fen2):
+    """Same board, side to move and castling rights (ignores ep/clocks)."""
+    return fen1.split(' ')[:3] == fen2.split(' ')[:3]
+
+
 class App:
     def __init__(self, disp=None):
         # Display buffers want a fresh contiguous heap -> main.py creates the
@@ -567,9 +572,15 @@ class App:
                         miss = 0
                         g = entries[0]
                         fen = g.get('fen') or ''
+                        lm = g.get('lastMove') or ''
                         if fen and fen != last_fen:
+                            # keep game.moves: append lastMove instead of rebuilding
+                            # from the FEN on every poll; rebuild only on desync
                             try:
-                                game = chess.ChessGame(fen)
+                                if not (lm and lm != last_move and game.push_uci(lm)
+                                        and _same_pos(game.fen(), fen)):
+                                    if not _same_pos(game.fen(), fen):
+                                        game = chess.ChessGame(fen)
                                 last_fen = fen
                                 dirty = True
                             except Exception as e:
@@ -584,7 +595,6 @@ class App:
                             if not color_seen:
                                 color_seen = True
                                 cursor = (4, 6) if mycolor == 'w' else (3, 6)
-                        lm = g.get('lastMove') or ''
                         if lm != last_move:
                             last_move = lm
                             dirty = True
@@ -647,11 +657,13 @@ class App:
                             mv = m
                             break
                     if mv:
-                        st = lichess.move(TOKEN, gid, chess.uci_of(mv))
+                        u = chess.uci_of(mv)
+                        st = lichess.move(TOKEN, gid, u)
                         if st != 200:
                             self.flash('ILLEGAL %s' % st)
                         else:
-                            game.push_uci(chess.uci_of(mv))
+                            game.push_uci(u)
+                            last_move = u
                             if mycolor == 'w':
                                 wtime += inc * 1000
                             else:
@@ -732,6 +744,7 @@ class App:
                                         self.flash('ILLEGAL %s' % st)
                                     else:
                                         game.push_uci(u)
+                                        last_move = u
                                         if mycolor == 'w':
                                             wtime += inc * 1000
                                         else:
@@ -763,7 +776,7 @@ class App:
                 wt = wtime - (now - ts) * 1000 if game.active == 'w' else wtime
                 bt = btime - (now - ts) * 1000 if game.active == 'b' else btime
                 self.draw_game(game, mycolor, cursor, selected, wt, bt, status, names, flip, promo, blink,
-                               dots=dots, chk=chk)
+                               dots=dots, chk=chk, last_move=last_move)
                 dirty = False
             time.sleep(0.02)
 
@@ -776,12 +789,12 @@ class App:
 
     # ---------- board rendering ----------
     def draw_game(self, game, mycolor, cursor, selected, wtime, btime, status, names, flip, promo, blink,
-                  chat='', draw_offered=False, opt=False, dots=None, chk=None):
+                  chat='', draw_offered=False, opt=False, dots=None, chk=None, last_move=''):
         d = self.disp
         d.fill(D.PANEL)
         flipped = flip or mycolor == 'b'
         board = game.board
-        last = game.moves[-1] if game.moves else ''
+        last = game.moves[-1] if game.moves else (last_move or '')
         lf = chess.name_sq(last[0:2]) if len(last) >= 4 else -1
         lt = chess.name_sq(last[2:4]) if len(last) >= 4 else -1
         # legal-target dots for the selected piece (cached by the caller)
@@ -859,7 +872,7 @@ class App:
         if draw_offered and status == 'started':
             d.text('REMIS!', 129, 33, D.ACCENT, spacing=4)
         d.text('mv%d' % len(game.moves), 129, 42, D.DIM, spacing=4)
-        d.text((game.moves[-1] if game.moves else '')[:7], 129, 51, D.ACCENT, spacing=4)
+        d.text(last[:7], 129, 51, D.ACCENT, spacing=4)
         if chat:
             d.text(chat[:7], 129, 60, D.LIGHT_HL, spacing=4)
         d.fill_rect(129, 68, 29, 1, D.DIM)

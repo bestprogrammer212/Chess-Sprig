@@ -224,6 +224,8 @@ def main():
     a.username = 'tester'
     a.game('simgame1', 3, 2)
     assert posted == [('simgame1', 'e7e5')], 'posted: %r' % posted
+    assert 'mv2' in texts, 'online move history lost: %r' % texts
+    assert 'e7e5' in texts, 'last move missing: %r' % texts
     assert any('MYMOVE' in t for t in texts), 'MYMOVE not rendered'
     assert any('YOU' in t for t in texts), 'result screen missing: %r' % texts[-8:]
     print('SIM OK: posted=%r, result screen seen' % (posted,))
