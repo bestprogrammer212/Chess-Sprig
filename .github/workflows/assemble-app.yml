@@ -1,0 +1,22 @@
+name: assemble-app
+on:
+  push:
+    paths:
+      - '_tmp_app/**'
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble app.py
+        run: |
+          if [ ! -f _tmp_app/done ]; then echo waiting; exit 0; fi
+          cat _tmp_app/part1 _tmp_app/part2 _tmp_app/part3 _tmp_app/part4 > app.py
+          rm -rf _tmp_app .github/workflows/assemble-app.yml
+          git config user.name "Energie212"
+          git config user.email "enea.rohner@icloud.com"
+          git add -A
+          git commit -m "Port Lichess features to MicroPython: app.py (6/6)"
+          git push
